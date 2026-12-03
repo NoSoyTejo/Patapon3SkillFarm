@@ -27,6 +27,7 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.request
 import webbrowser
@@ -225,6 +226,32 @@ if WIN:
     user32.GetCursorPos.restype = ctypes.c_bool
     user32.RegisterWindowMessageW.argtypes = [ctypes.c_wchar_p]
     user32.RegisterWindowMessageW.restype = ctypes.c_uint
+    user32.GetWindowThreadProcessId.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]
+    user32.GetWindowThreadProcessId.restype = ctypes.c_uint32
+
+    class _MEMORY_BASIC_INFORMATION(ctypes.Structure):
+        _fields_ = [
+            ("BaseAddress", ctypes.c_void_p),
+            ("AllocationBase", ctypes.c_void_p),
+            ("AllocationProtect", ctypes.c_uint32),
+            ("RegionSize", ctypes.c_size_t),
+            ("State", ctypes.c_uint32),
+            ("Protect", ctypes.c_uint32),
+            ("Type", ctypes.c_uint32),
+        ]
+
+    kernel32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_bool, ctypes.c_uint32]
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+    kernel32.CloseHandle.restype = ctypes.c_bool
+    kernel32.VirtualQueryEx.argtypes = [
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(_MEMORY_BASIC_INFORMATION), ctypes.c_size_t
+    ]
+    kernel32.VirtualQueryEx.restype = ctypes.c_size_t
+    kernel32.ReadProcessMemory.argtypes = [
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t)
+    ]
+    kernel32.ReadProcessMemory.restype = ctypes.c_bool
 
 
 def base_dir():
@@ -435,6 +462,115 @@ def parsear_secuencia(texto):
     return res
 
 
+UNIDADES_PATAPON = {
+    "yarida": {
+        "nombre": "Yarida",
+        "familia": "lanza",
+        "claves": ("yarida", "pyokorider", "cannassault", "charibasa", "wooyari", "sonarchy", "spear", "lanza"),
+    },
+    "taterazay": {
+        "nombre": "Taterazay",
+        "familia": "escudo",
+        "claves": ("taterazay", "guardira", "shield", "escudo"),
+    },
+    "yumiyacha": {
+        "nombre": "Yumiyacha",
+        "familia": "arco",
+        "claves": ("yumiyacha", "alosson", "bowmunk", "cannogabang", "wondabarappa", "bow", "arco", "archer"),
+    },
+    "pingrek": {
+        "nombre": "Pingrek / Mago",
+        "familia": "mago",
+        "claves": ("pingrek", "oohoroc", "jamsch", "mago", "mage", "staff", "vara", "healer", "curandero"),
+    },
+    "tondenga": {
+        "nombre": "Tondenga",
+        "familia": "pesado",
+        "claves": ("tondenga", "destrobo", "grenburr", "myamsar", "axe", "hacha", "club", "heavy", "pesado"),
+    },
+    "piekron": {
+        "nombre": "Piekron",
+        "familia": "pica",
+        "claves": ("piekron", "kibadda", "pike", "pica", "caballero", "knight", "lancer"),
+    },
+}
+
+_UNIDAD_ALIAS_A_CANONICA = {}
+for _u_key, _u_meta in UNIDADES_PATAPON.items():
+    _UNIDAD_ALIAS_A_CANONICA[_u_key] = _u_key
+    for _u_kw in _u_meta["claves"]:
+        _UNIDAD_ALIAS_A_CANONICA[_u_kw] = _u_key
+
+# Firmas cromáticas heurísticas por clase [rojo, ámbar, verde, cian_azul, violeta, neutro]
+_FIRMAS_CLASE_DEFECTO = {
+    "yarida":    {"bins": [0.44, 0.16, 0.05, 0.07, 0.06, 0.22], "sat": 0.48, "lum": 0.48, "crest_ratio": 0.58},
+    "taterazay": {"bins": [0.06, 0.08, 0.08, 0.48, 0.08, 0.22], "sat": 0.46, "lum": 0.45, "crest_ratio": 0.56},
+    "yumiyacha": {"bins": [0.06, 0.12, 0.48, 0.09, 0.04, 0.21], "sat": 0.46, "lum": 0.47, "crest_ratio": 0.55},
+    "pingrek":   {"bins": [0.06, 0.08, 0.07, 0.21, 0.38, 0.20], "sat": 0.45, "lum": 0.46, "crest_ratio": 0.57},
+    "tondenga":  {"bins": [0.18, 0.44, 0.07, 0.06, 0.04, 0.21], "sat": 0.50, "lum": 0.50, "crest_ratio": 0.54},
+    "piekron":   {"bins": [0.09, 0.24, 0.20, 0.23, 0.04, 0.20], "sat": 0.44, "lum": 0.54, "crest_ratio": 0.58},
+}
+
+
+def _normalizar_texto_unidad(texto):
+    s = unicodedata.normalize("NFKD", str(texto or ""))
+    s = "".join(ch for ch in s if not unicodedata.combining(ch))
+    return re.sub(r"[^a-z0-9]+", " ", s.lower()).strip()
+
+
+def inferir_unidad_de_nombre(nombre):
+    """Infiere la clase canónica de Patapon a partir del nombre del perfil o unidad."""
+    norm = _normalizar_texto_unidad(nombre)
+    if not norm:
+        return ""
+    tokens = norm.split()
+    for tok in tokens:
+        if tok in _UNIDAD_ALIAS_A_CANONICA:
+            return _UNIDAD_ALIAS_A_CANONICA[tok]
+    mejor = ""
+    mejor_len = 0
+    padded = f" {norm} "
+    for kw, canon in _UNIDAD_ALIAS_A_CANONICA.items():
+        if len(kw) >= 4 and f" {kw} " in padded and len(kw) > mejor_len:
+            mejor = canon
+            mejor_len = len(kw)
+    if mejor:
+        return mejor
+    for kw, canon in _UNIDAD_ALIAS_A_CANONICA.items():
+        if len(kw) >= 5 and kw in norm and len(kw) > mejor_len:
+            mejor = canon
+            mejor_len = len(kw)
+    return mejor
+
+
+def sanear_firma_pixel(raw):
+    """Valida una firma visual compacta para auto-detección por píxeles."""
+    if not isinstance(raw, dict):
+        return None
+    bins_raw = raw.get("bins")
+    if not isinstance(bins_raw, (list, tuple)) or len(bins_raw) != 6:
+        return None
+    try:
+        bins = [max(0.0, float(x)) for x in bins_raw]
+        s = sum(bins)
+        if not math.isfinite(s) or s <= 1e-6:
+            return None
+        bins = [round(x / s, 4) for x in bins]
+        sat = max(0.0, min(1.0, float(raw.get("sat", 0.35))))
+        lum = max(0.0, min(1.0, float(raw.get("lum", 0.5))))
+        crest = max(0.0, min(1.0, float(raw.get("crest_ratio", 0.5))))
+        if not (math.isfinite(sat) and math.isfinite(lum) and math.isfinite(crest)):
+            return None
+    except (TypeError, ValueError):
+        return None
+    return {
+        "bins": bins,
+        "sat": round(sat, 4),
+        "lum": round(lum, 4),
+        "crest_ratio": round(crest, 4),
+    }
+
+
 def perfiles_por_defecto():
     """Devuelve los presets iniciales recomendados por clase o unidad de Patapon 3."""
     return {
@@ -445,6 +581,7 @@ def perfiles_por_defecto():
             "fase": 0.0,
             "ncmd": 2,
             "accion_habilidad": "pausar",
+            "unidad_clave": "yarida",
         },
         "Taterazay · Defensa (1x)": {
             "cmds": ["defensa", "(ninguno)", "(ninguno)"],
@@ -453,6 +590,7 @@ def perfiles_por_defecto():
             "fase": 0.0,
             "ncmd": 2,
             "accion_habilidad": "pausar",
+            "unidad_clave": "taterazay",
         },
         "Yumiyacha · Ataque + Def (2x)": {
             "cmds": ["ataque", "defensa", "(ninguno)"],
@@ -461,6 +599,7 @@ def perfiles_por_defecto():
             "fase": 0.0,
             "ncmd": 2,
             "accion_habilidad": "siguiente",
+            "unidad_clave": "yumiyacha",
         },
         "Pingrek / Mago · Carga (2x)": {
             "cmds": ["carga", "(ninguno)", "(ninguno)"],
@@ -469,6 +608,7 @@ def perfiles_por_defecto():
             "fase": 0.0,
             "ncmd": 2,
             "accion_habilidad": "pausar",
+            "unidad_clave": "pingrek",
         },
         "Tondenga · Turbo (4x)": {
             "cmds": ["ataque", "(ninguno)", "(ninguno)"],
@@ -477,6 +617,7 @@ def perfiles_por_defecto():
             "fase": 0.0,
             "ncmd": 2,
             "accion_habilidad": "pausar",
+            "unidad_clave": "tondenga",
         },
         "Piekron · Marcha (2x)": {
             "cmds": ["marcha", "(ninguno)", "(ninguno)"],
@@ -485,6 +626,7 @@ def perfiles_por_defecto():
             "fase": 0.0,
             "ncmd": 2,
             "accion_habilidad": "pausar",
+            "unidad_clave": "piekron",
         },
     }
 
@@ -517,7 +659,9 @@ def sanear_perfil(raw):
     acc = str(datos.get("accion_habilidad", "pausar") or "pausar").strip().lower()
     if acc not in ("pausar", "siguiente", "detener", "avisar"):
         acc = "pausar"
-    return {
+    u_clave = inferir_unidad_de_nombre(datos.get("unidad_clave", ""))
+    firma = sanear_firma_pixel(datos.get("firma_pixel"))
+    res = {
         "cmds": sanear_cmds_perfil(datos.get("cmds")),
         "bpm": sanear_bpm(datos.get("bpm", 120.0)),
         "velocidad": sanear_velocidad(datos.get("velocidad", 1.0)),
@@ -525,6 +669,11 @@ def sanear_perfil(raw):
         "ncmd": ncmd_v,
         "accion_habilidad": acc,
     }
+    if u_clave:
+        res["unidad_clave"] = u_clave
+    if firma is not None:
+        res["firma_pixel"] = firma
+    return res
 
 
 def cargar_perfiles_desde_config(cfg):
@@ -535,7 +684,12 @@ def cargar_perfiles_desde_config(cfg):
         for nombre, val in raw_map.items():
             nom = str(nombre or "").strip()[:48]
             if nom and isinstance(val, dict):
-                perfiles[nom] = sanear_perfil(val)
+                p = sanear_perfil(val)
+                if not p.get("unidad_clave"):
+                    inf = inferir_unidad_de_nombre(nom)
+                    if inf:
+                        p["unidad_clave"] = inf
+                perfiles[nom] = p
     if not perfiles:
         perfiles = perfiles_por_defecto()
     activo = str(cfg.get("perfil_activo", "") if isinstance(cfg, dict) else "").strip()
@@ -549,7 +703,12 @@ def guardar_perfil_en_diccionario(perfiles, nombre, raw_datos):
     nom = str(nombre or "").strip()[:48]
     if not nom:
         raise ValueError("Escribe un nombre para el perfil antes de guardarlo.")
-    perfiles[nom] = sanear_perfil(raw_datos)
+    p = sanear_perfil(raw_datos)
+    if not p.get("unidad_clave"):
+        inf = inferir_unidad_de_nombre(nom)
+        if inf:
+            p["unidad_clave"] = inf
+    perfiles[nom] = p
     return nom
 
 
@@ -572,6 +731,41 @@ def restaurar_perfiles_base(perfiles):
             perfiles[nom] = sanear_perfil(datos)
             agregados += 1
     return agregados
+
+
+def resolver_unidad_perfil(nombre, perfil=None):
+    """Obtiene la unidad canónica asociada a un perfil guardado."""
+    if isinstance(perfil, dict):
+        u = inferir_unidad_de_nombre(perfil.get("unidad_clave", ""))
+        if u:
+            return u
+    return inferir_unidad_de_nombre(nombre)
+
+
+def resolver_perfil_por_unidad(unidad_detectada, perfiles, perfil_activo=None):
+    """Busca el mejor preset guardado para la unidad detectada respetando variantes activas."""
+    if not perfiles or not unidad_detectada:
+        return None
+    objetivo = inferir_unidad_de_nombre(unidad_detectada) or _normalizar_texto_unidad(unidad_detectada)
+    if not objetivo:
+        return None
+    if perfil_activo and perfil_activo in perfiles:
+        u_act = resolver_unidad_perfil(perfil_activo, perfiles.get(perfil_activo))
+        if u_act == objetivo:
+            return perfil_activo
+    coincidencias = []
+    for nom, datos in perfiles.items():
+        if resolver_unidad_perfil(nom, datos) == objetivo:
+            coincidencias.append(nom)
+    if coincidencias:
+        return coincidencias[0]
+    fam_obj = UNIDADES_PATAPON.get(objetivo, {}).get("familia")
+    if fam_obj:
+        for nom, datos in perfiles.items():
+            u = resolver_unidad_perfil(nom, datos)
+            if u and UNIDADES_PATAPON.get(u, {}).get("familia") == fam_obj:
+                return nom
+    return None
 
 
 def resumen_perfil_texto(perfil):
@@ -1672,6 +1866,58 @@ class EstimadorBpmEMA:
         }
 
 
+def _envolver_periodo(err, periodo):
+    if periodo <= 0.0:
+        return err
+    return ((err + 0.5 * periodo) % periodo) - 0.5 * periodo
+
+
+def calcular_autocalibracion_inicio(
+    inicio_modo,
+    obj_real,
+    est,
+    vel,
+    bpm_actual,
+    bpm_base,
+    auto_bpm=True,
+    ahora=None,
+):
+    """Calcula la auto-calibración automática de BPM y alineación de compás al iniciar."""
+    if not est or est.get("conf", 0.0) < 0.30 or not est.get("periodo"):
+        return None
+    P = float(est["periodo"])
+    if P <= 0.0:
+        return None
+    v = sanear_velocidad(vel, 1.0)
+    bpm_med = sanear_bpm(60.0 / (P * v), bpm_actual)
+    bpm_cal = None
+    if auto_bpm and abs(bpm_med - bpm_base) <= 4.5 and abs(bpm_med - bpm_actual) >= 0.005:
+        bpm_cal = bpm_med
+
+    fase_bgm = float(est.get("fase", 0.0))
+    B = fase_bgm + round((obj_real - fase_bgm) / P) * P
+    err_s = _envolver_periodo(B - obj_real, P)
+
+    offset_obj_s = 0.0
+    e_ref_obj = None
+    if inicio_modo == "ya":
+        offset_obj_s = err_s
+        if ahora is not None:
+            t_min = float(ahora) + 0.008
+            while (obj_real + offset_obj_s) < t_min:
+                offset_obj_s += P
+        e_ref_obj = 0.0
+
+    return {
+        "bpm_calibrado": bpm_cal,
+        "bpm_medido": bpm_med,
+        "err_ms": round(err_s * 1000.0, 2),
+        "offset_objetivo_s": offset_obj_s,
+        "e_ref_obj": e_ref_obj,
+        "conf": float(est.get("conf", 0.0)),
+    }
+
+
 class AudioSync:
     HOP = 0.005
 
@@ -2007,12 +2253,14 @@ class AudioSync:
 
     def _bucle(self):
         while True:
-            cadencia = max(0.55, min(2.0, self.p0 * 4.5)) if self.ultimo else 0.9
+            cadencia = max(0.55, min(2.0, self.p0 * 4.5)) if self.ultimo else 0.7
             if self._parar.wait(cadencia):
                 break
             try:
-                minimo_est = 12 if (self.ultimo is None and time.perf_counter() - self._t_iniciado >= 4.0) else 18
-                est = self.estimar(self.p0, minimo=minimo_est)
+                es_inicial = self.ultimo is None
+                minimo_est = 10 if (es_inicial and time.perf_counter() - self._t_iniciado >= 2.8) else 18
+                ancho_est = 0.035 if es_inicial else 0.012
+                est = self.estimar(self.p0, ancho=ancho_est, minimo=minimo_est)
                 if est:
                     self.id_est += 1
                     est["id"] = self.id_est
@@ -2663,6 +2911,653 @@ class DetectorHabilidad:
         )
 
 
+def _rgb_a_hsv(r, g, b):
+    rf, gf, bf = r / 255.0, g / 255.0, b / 255.0
+    mx = max(rf, gf, bf)
+    mn = min(rf, gf, bf)
+    df = mx - mn
+    if df <= 1e-6:
+        h = 0.0
+    elif mx == rf:
+        h = (60.0 * ((gf - bf) / df) + 360.0) % 360.0
+    elif mx == gf:
+        h = (60.0 * ((bf - rf) / df) + 120.0) % 360.0
+    else:
+        h = (60.0 * ((rf - gf) / df) + 240.0) % 360.0
+    s = 0.0 if mx <= 1e-6 else df / mx
+    return h, s, mx
+
+
+def _extraer_firma_region_bgra(buf, w, h):
+    if not buf or w < 4 or h < 4 or len(buf) < w * h * 4:
+        return None
+    bins = [0.0] * 6  # [rojo, ambar, verde, cian_azul, violeta, neutro]
+    sat_sum = 0.0
+    lum_sum = 0.0
+    lum_min = 1.0
+    lum_max = 0.0
+    crest_sat = 0.0
+    low_sat = 0.0
+    crest_n = 0
+    low_n = 0
+    cnt = 0
+    row_bytes = w * 4
+    half_h = h // 2
+    for y in range(0, h, 2):
+        row_off = y * row_bytes
+        es_sup = y < half_h
+        for x in range(0, w, 2):
+            i = row_off + x * 4
+            b, g, r = buf[i], buf[i + 1], buf[i + 2]
+            hue, sat, val = _rgb_a_hsv(r, g, b)
+            lum = (0.3 * r + 0.6 * g + 0.1 * b) / 255.0
+            lum_sum += lum
+            sat_sum += sat
+            if lum < lum_min:
+                lum_min = lum
+            if lum > lum_max:
+                lum_max = lum
+            if es_sup:
+                crest_sat += sat
+                crest_n += 1
+            else:
+                low_sat += sat
+                low_n += 1
+            if sat < 0.18 or val < 0.10:
+                bins[5] += 1.0
+            elif hue < 22.0 or hue >= 332.0:
+                bins[0] += 1.0
+            elif hue < 68.0:
+                bins[1] += 1.0
+            elif hue < 162.0:
+                bins[2] += 1.0
+            elif hue < 248.0:
+                bins[3] += 1.0
+            else:
+                bins[4] += 1.0
+            cnt += 1
+    if cnt <= 0:
+        return None
+    lum_avg = lum_sum / cnt
+    sat_avg = sat_sum / cnt
+    if lum_avg < 0.055 or lum_avg > 0.94 or (sat_avg < 0.08 and (lum_max - lum_min) < 0.08):
+        return None
+    sup_m = crest_sat / max(1, crest_n)
+    inf_m = low_sat / max(1, low_n)
+    crest_ratio = sup_m / max(1e-4, sup_m + inf_m) if (sup_m + inf_m) > 0.02 else 0.5
+    return {
+        "bins": [round(x / cnt, 4) for x in bins],
+        "sat": round(sat_avg, 4),
+        "lum": round(lum_avg, 4),
+        "crest_ratio": round(crest_ratio, 4),
+    }
+
+
+def extraer_firma_pixel_unidad(emblema_buf, w_emb=32, h_emb=24, unidad_buf=None, w_uni=32, h_uni=24):
+    """Extrae una firma cromática y estructural de la unidad Patapon desde recortes BGRA."""
+    f_emb = _extraer_firma_region_bgra(emblema_buf, w_emb, h_emb)
+    f_uni = _extraer_firma_region_bgra(unidad_buf, w_uni, h_uni) if unidad_buf else None
+    if f_emb is None and f_uni is None:
+        return None
+    if f_emb is not None and f_uni is not None:
+        w1, w2 = 0.65, 0.35
+        bins = [round(w1 * a + w2 * b, 4) for a, b in zip(f_emb["bins"], f_uni["bins"])]
+        s = sum(bins) or 1.0
+        return {
+            "bins": [round(x / s, 4) for x in bins],
+            "sat": round(w1 * f_emb["sat"] + w2 * f_uni["sat"], 4),
+            "lum": round(w1 * f_emb["lum"] + w2 * f_uni["lum"], 4),
+            "crest_ratio": round(w1 * f_emb["crest_ratio"] + w2 * f_uni["crest_ratio"], 4),
+        }
+    return f_emb if f_emb is not None else f_uni
+
+
+def comparar_firmas_pixel(f1, f2, solo_croma=False):
+    """Calcula la similitud [0..1] entre dos firmas visuales de unidad."""
+    a = sanear_firma_pixel(f1)
+    b = sanear_firma_pixel(f2)
+    if a is None or b is None:
+        return 0.0
+    ba, bb = a["bins"], b["bins"]
+    ca, cb = ba[:5], bb[:5]
+    sca = sum(ca) or 1.0
+    scb = sum(cb) or 1.0
+    ca_n = [x / sca for x in ca]
+    cb_n = [y / scb for y in cb]
+    dot_c = sum(x * y for x, y in zip(ca_n, cb_n))
+    na_c = math.sqrt(sum(x * x for x in ca_n))
+    nb_c = math.sqrt(sum(y * y for y in cb_n))
+    cos_c = dot_c / max(1e-6, na_c * nb_c)
+    l1_c = 1.0 - 0.5 * sum(abs(x - y) for x, y in zip(ca_n, cb_n))
+    crest_sim = 1.0 - min(1.0, abs(a["crest_ratio"] - b["crest_ratio"]) * 1.5)
+    if solo_croma:
+        sim = 0.58 * cos_c + 0.34 * l1_c + 0.08 * crest_sim
+        return max(0.0, min(1.0, round(sim, 4)))
+
+    dot = sum(x * y for x, y in zip(ba, bb))
+    na = math.sqrt(sum(x * x for x in ba))
+    nb = math.sqrt(sum(y * y for y in bb))
+    cos = dot / max(1e-6, na * nb)
+    l1_sim = 1.0 - 0.5 * sum(abs(x - y) for x, y in zip(ba, bb))
+    sat_sim = 1.0 - min(1.0, abs(a["sat"] - b["sat"]) * 1.4)
+    sim = 0.42 * cos + 0.28 * l1_sim + 0.14 * cos_c + 0.08 * sat_sim + 0.08 * crest_sim
+    return max(0.0, min(1.0, round(sim, 4)))
+
+
+def analizar_pixels_unidad(emblema_buf, w_emb=32, h_emb=24, unidad_buf=None, w_uni=32, h_uni=24, perfiles=None):
+    """Identifica la clase Patapon a partir de firmas personalizadas o heurísticas de color HUD."""
+    firma = extraer_firma_pixel_unidad(emblema_buf, w_emb, h_emb, unidad_buf, w_uni, h_uni)
+    if firma is None:
+        return None
+    if max(firma["bins"][:5]) < 0.20 and firma["sat"] < 0.18:
+        return None
+
+    # 1. Prioridad: firmas visuales guardadas explícitamente en los perfiles del usuario
+    if isinstance(perfiles, dict):
+        puntuados_p = []
+        for nom, datos in perfiles.items():
+            f_guard = sanear_firma_pixel(datos.get("firma_pixel") if isinstance(datos, dict) else None)
+            if f_guard is None:
+                continue
+            sim = comparar_firmas_pixel(firma, f_guard, solo_croma=False)
+            puntuados_p.append((sim, nom, resolver_unidad_perfil(nom, datos)))
+        puntuados_p.sort(reverse=True)
+        if puntuados_p:
+            top_sim, top_nom, top_u = puntuados_p[0]
+            seg_sim = puntuados_p[1][0] if len(puntuados_p) > 1 else 0.0
+            if top_sim >= 0.80 and (len(puntuados_p) == 1 or (top_sim - seg_sim) >= 0.05):
+                return {
+                    "unidad": top_u or top_nom,
+                    "perfil_sugerido": top_nom,
+                    "conf": round(min(0.95, 0.55 + (top_sim - 0.72) * 1.6), 3),
+                    "sim": top_sim,
+                    "firma": firma,
+                    "fuente": "pantalla (firma)",
+                }
+
+    # 2. Heurística cromática por clase estándar de Patapon 3 (invariante al fondo neutro)
+    scores = []
+    for u_clave, f_ref in _FIRMAS_CLASE_DEFECTO.items():
+        scores.append((comparar_firmas_pixel(firma, f_ref, solo_croma=True), u_clave))
+    scores.sort(reverse=True)
+    if not scores:
+        return None
+    best_sim, best_u = scores[0]
+    seg_sim = scores[1][0] if len(scores) > 1 else 0.0
+    margen = best_sim - seg_sim
+    if best_sim >= 0.74 and margen >= 0.06:
+        conf = min(0.88, 0.36 + (best_sim - 0.70) * 1.4 + margen * 0.9)
+        return {
+            "unidad": best_u,
+            "perfil_sugerido": None,
+            "conf": round(conf, 3),
+            "sim": best_sim,
+            "firma": firma,
+            "fuente": "pantalla",
+        }
+    return None
+
+
+def capturar_hud_unidad(hwnd):
+    """Captura el emblema superior izquierdo y la zona de unidad activa desde PPSSPP."""
+    if not WIN or not hwnd:
+        return None, 0, 0, None, 0, 0
+    rc = _RECT()
+    if not user32.GetClientRect(hwnd, ctypes.byref(rc)):
+        return None, 0, 0, None, 0, 0
+    cw, ch = rc.right - rc.left, rc.bottom - rc.top
+    if cw < 160 or ch < 100:
+        return None, 0, 0, None, 0, 0
+    hdc = user32.GetDC(hwnd)
+    if not hdc:
+        return None, 0, 0, None, 0, 0
+
+    w_dst, h_dst = 32, 24
+    bmi = _BITMAPINFOHEADER()
+    bmi.biSize = ctypes.sizeof(_BITMAPINFOHEADER)
+    bmi.biWidth = w_dst
+    bmi.biHeight = -h_dst
+    bmi.biPlanes = 1
+    bmi.biBitCount = 32
+    bmi.biCompression = 0
+
+    def _recortar(rx, ry, rw, rh):
+        mdc = hbmp = old = None
+        try:
+            mdc = gdi32.CreateCompatibleDC(hdc)
+            if not mdc:
+                return None
+            hbmp = gdi32.CreateCompatibleBitmap(hdc, w_dst, h_dst)
+            if not hbmp:
+                return None
+            old = gdi32.SelectObject(mdc, hbmp)
+            gdi32.SetStretchBltMode(mdc, 3)
+            if not gdi32.StretchBlt(mdc, 0, 0, w_dst, h_dst, hdc, rx, ry, rw, rh, 0x00CC0020):
+                return None
+            dib = (ctypes.c_ubyte * (w_dst * h_dst * 4))()
+            rows = gdi32.GetDIBits(mdc, hbmp, 0, h_dst, dib, ctypes.byref(bmi), 0)
+            return bytes(dib) if rows > 0 else None
+        finally:
+            if mdc and old:
+                gdi32.SelectObject(mdc, old)
+            if hbmp:
+                gdi32.DeleteObject(hbmp)
+            if mdc:
+                gdi32.DeleteDC(mdc)
+
+    try:
+        emb = _recortar(int(cw * 0.01), int(ch * 0.02), max(24, int(cw * 0.16)), max(20, int(ch * 0.22)))
+        uni = _recortar(int(cw * 0.15), int(ch * 0.28), max(48, int(cw * 0.31)), max(36, int(ch * 0.48)))
+        return emb, w_dst, h_dst, uni, w_dst, h_dst
+    finally:
+        user32.ReleaseDC(hwnd, hdc)
+
+
+_MEM_CONTEXTO_TOKENS = (
+    b"uberhero", b"hero", b"class", b"skill", b"setskill", b"set_skill",
+    b"cs_", b"armory", b"barracks", b"hideout", b"party", b"unit",
+    b"equip", b"clase", b"habilidad", b"lv.", b"lv ", b"fever", b".gmo", b".gim",
+)
+
+
+def analizar_buffer_memoria_unidad(buf, baseline=None, unidades=None):
+    """Escanea un bloque de RAM de PPSSPP buscando la unidad activa con filtrado anti-tablas."""
+    if not buf or len(buf) < 16:
+        return None
+    catalogo = unidades or UNIDADES_PATAPON
+    try:
+        data = bytes(buf).lower()
+    except Exception:
+        return None
+    n_len = len(data)
+
+    # Mapeo único keyword -> clase canónica (ASCII y UTF-16LE)
+    kw_list = []
+    for canon, meta in catalogo.items():
+        vistos = set()
+        for kw in (canon,) + tuple(meta.get("claves", ())):
+            if len(kw) >= 5 and kw not in vistos:
+                vistos.add(kw)
+                asc = kw.encode("ascii")
+                kw_list.append((asc, canon, False))
+                if kw == canon:
+                    kw_list.append((asc.decode("ascii").encode("utf-16-le"), canon, True))
+
+    conteos = {k: 0 for k in catalogo}
+    scores = {k: 0.0 for k in catalogo}
+    ctx_hits = {k: 0 for k in catalogo}
+    all_raw_hits = []
+
+    for pat, canon, es_u16 in kw_list:
+        start = 0
+        hits_pat = 0
+        while hits_pat < 64:
+            idx = data.find(pat, start)
+            if idx < 0:
+                break
+            all_raw_hits.append((idx, canon, pat, es_u16))
+            start = idx + len(pat)
+            hits_pat += 1
+
+    if not all_raw_hits:
+        return None
+
+    otros_pares = [
+        (k, k.encode("ascii"), k.encode("utf-16-le"))
+        for k in catalogo
+    ]
+
+    for idx, canon, pat, es_u16 in all_raw_hits:
+        margen_v = 144 if es_u16 else 72
+        v_ini = max(0, idx - margen_v)
+        v_fin = min(n_len, idx + len(pat) + margen_v)
+        vecindad = data[v_ini:v_fin]
+        # Filtrar tablas estáticas donde coexisten varias clases distintas juntas
+        otras = 0
+        for other_canon, other_asc, other_u16 in otros_pares:
+            if other_canon == canon:
+                continue
+            if other_asc in vecindad or other_u16 in vecindad:
+                otras += 1
+                break
+        if otras >= 1:
+            continue
+
+        conteos[canon] += 1
+        margen_c = 160 if es_u16 else 96
+        c_ini = max(0, idx - margen_c)
+        c_fin = min(n_len, idx + len(pat) + margen_c)
+        ctx_win = data[c_ini:c_fin]
+        ctx_eval = ctx_win.replace(b"\x00", b"") if es_u16 else ctx_win
+        n_ctx = sum(1 for tok in _MEM_CONTEXTO_TOKENS if tok in ctx_eval)
+        if n_ctx > 0:
+            ctx_hits[canon] += 1
+            scores[canon] += 2.2 + min(1.5, 0.5 * (n_ctx - 1))
+        else:
+            scores[canon] += 0.65 if conteos[canon] <= 4 else 0.25
+
+    if isinstance(baseline, dict):
+        for canon in catalogo:
+            delta = conteos[canon] - int(baseline.get(canon, 0))
+            if delta > 0:
+                scores[canon] += min(4.5, delta * 1.45)
+
+    orden = sorted(scores.items(), key=lambda x: (x[1], ctx_hits[x[0]], conteos[x[0]]), reverse=True)
+    if not orden:
+        return None
+    best_u, best_s = orden[0]
+    seg_s = orden[1][1] if len(orden) > 1 else 0.0
+    if best_s < 2.2 or best_s < (seg_s * 1.35 + 0.55):
+        return None
+    margen_rel = (best_s - seg_s) / max(1.0, best_s)
+    conf = min(0.96, 0.44 + min(0.32, best_s * 0.06) + 0.22 * margen_rel)
+    return {
+        "unidad": best_u,
+        "conf": round(conf, 3),
+        "score": round(best_s, 2),
+        "conteos": conteos,
+        "fuente": "memoria",
+    }
+
+
+class MonitorMemoriaPPSSPP:
+    """Lee regiones de RAM comprometida de PPSSPP (ReadProcessMemory) sin bloquear el ritmo."""
+
+    PROCESS_VM_READ = 0x0010
+    PROCESS_QUERY_INFORMATION = 0x0400
+    MEM_COMMIT = 0x1000
+    PAGE_READWRITE = 0x04
+    PAGE_EXECUTE_READWRITE = 0x40
+
+    def __init__(self, max_bytes_por_escaneo=48 * 1024 * 1024):
+        self.max_bytes_por_escaneo = int(max_bytes_por_escaneo)
+        self._pid_actual = 0
+        self._regiones = []
+        self._baseline = {}
+        self._ult_regiones_t = 0.0
+
+    def reiniciar_baseline(self):
+        self._baseline = {}
+        self._regiones = []
+
+    def _obtener_pid(self, hwnd):
+        if not WIN or not hwnd:
+            return 0
+        pid = ctypes.c_uint32(0)
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        return int(pid.value or 0)
+
+    def _listar_regiones_psp(self, hproc):
+        mbi = _MEMORY_BASIC_INFORMATION()
+        mbi_size = ctypes.sizeof(mbi)
+        addr = 0x10000
+        limite = 0x7FFFFFFF0000 if ctypes.sizeof(ctypes.c_void_p) == 8 else 0x7FFF0000
+        candidatas = []
+        while addr < limite:
+            res = kernel32.VirtualQueryEx(hproc, ctypes.c_void_p(addr), ctypes.byref(mbi), mbi_size)
+            if not res:
+                break
+            base = int(mbi.BaseAddress or 0)
+            size = int(mbi.RegionSize or 0)
+            if size <= 0:
+                break
+            es_commit = (mbi.State == self.MEM_COMMIT)
+            es_rw = (mbi.Protect in (self.PAGE_READWRITE, self.PAGE_EXECUTE_READWRITE))
+            # Bloques principales de RAM de usuario de PSP (8 MB .. 128 MB)
+            if es_commit and es_rw and (8 * 1024 * 1024) <= size <= (128 * 1024 * 1024):
+                candidatas.append((base, size))
+            nxt = base + size
+            if nxt <= addr:
+                break
+            addr = nxt
+        return candidatas
+
+    def escanear(self, hwnd):
+        if not WIN or not hwnd:
+            return None
+        pid = self._obtener_pid(hwnd)
+        if not pid:
+            return None
+        if pid != self._pid_actual:
+            self._pid_actual = pid
+            self._regiones = []
+            self._baseline = {}
+            self._ult_regiones_t = 0.0
+
+        hproc = kernel32.OpenProcess(self.PROCESS_VM_READ | self.PROCESS_QUERY_INFORMATION, False, pid)
+        if not hproc:
+            return None
+        try:
+            ahora = time.monotonic()
+            if not self._regiones or (ahora - self._ult_regiones_t) > 15.0:
+                self._regiones = self._listar_regiones_psp(hproc)
+                self._ult_regiones_t = ahora
+            if not self._regiones:
+                return None
+
+            chunk_sz = 2 * 1024 * 1024
+            buf_c = (ctypes.c_ubyte * chunk_sz)()
+            leidos_c = ctypes.c_size_t(0)
+            total_leido = 0
+            conteos_tot = {k: 0 for k in UNIDADES_PATAPON}
+            mejor_res = None
+
+            for base, size in self._regiones:
+                offset = 0
+                while offset < size and total_leido < self.max_bytes_por_escaneo:
+                    to_read = min(chunk_sz, size - offset, self.max_bytes_por_escaneo - total_leido)
+                    ok = kernel32.ReadProcessMemory(
+                        hproc,
+                        ctypes.c_void_p(base + offset),
+                        buf_c,
+                        to_read,
+                        ctypes.byref(leidos_c),
+                    )
+                    n_got = int(leidos_c.value)
+                    if ok and n_got > 0:
+                        total_leido += n_got
+                        parcial = analizar_buffer_memoria_unidad(
+                            memoryview(buf_c)[:n_got],
+                            baseline=self._baseline,
+                        )
+                        if parcial:
+                            for k, v in parcial["conteos"].items():
+                                conteos_tot[k] += v
+                            if mejor_res is None or (parcial["score"], parcial["conf"]) > (mejor_res["score"], mejor_res["conf"]):
+                                mejor_res = parcial
+                    offset += to_read
+
+            if not self._baseline and any(conteos_tot.values()):
+                self._baseline = dict(conteos_tot)
+            elif mejor_res is None and any(conteos_tot.values()):
+                for k, v in conteos_tot.items():
+                    self._baseline[k] = min(self._baseline.get(k, v), v)
+            return mejor_res
+        except Exception:
+            return None
+        finally:
+            try:
+                kernel32.CloseHandle(hproc)
+            except Exception:
+                pass
+
+
+class AutoDetectorPerfil:
+    """Coordina lectura de memoria PPSSPP y píxeles HUD para cambiar el perfil sin falsos positivos."""
+
+    def __init__(self, al_cambiar=None, log_fn=None):
+        self.al_cambiar = al_cambiar
+        self.log_fn = log_fn
+        self.monitor_mem = MonitorMemoriaPPSSPP()
+        self.habilitado = True
+        self._lock = threading.Lock()
+        self._parar = threading.Event()
+        self._hilo = None
+        self._candidato = None
+        self._racha = 0
+        self._ultimo_cambio_t = -999.0
+        self._silenciar_hasta = -999.0
+        self.ultima_unidad = ""
+        self.ultima_fuente = ""
+        self.ultima_conf = 0.0
+        self._get_perfiles_fn = None
+        self._get_activo_fn = None
+        self._get_activo_farm_fn = None
+        self._get_vel_fn = None
+
+    def marcar_manual(self, segundos=12.0, ahora=None):
+        t = time.monotonic() if ahora is None else float(ahora)
+        with self._lock:
+            self._silenciar_hasta = max(self._silenciar_hasta, t + float(segundos))
+            self._candidato = None
+            self._racha = 0
+
+    def reiniciar_estado(self):
+        with self._lock:
+            self._candidato = None
+            self._racha = 0
+            self.ultima_unidad = ""
+            self.ultima_fuente = ""
+            self.ultima_conf = 0.0
+        self.monitor_mem.reiniciar_baseline()
+
+    def evaluar_muestra(self, mem_res, pix_res, perfiles, perfil_activo=None, ahora=None):
+        """Fusiona detección de memoria y pantalla con histéresis para decidir cambio de perfil."""
+        t = time.monotonic() if ahora is None else float(ahora)
+        with self._lock:
+            if not self.habilitado:
+                return None
+
+            candidata_u = None
+            perfil_obj = None
+            conf = 0.0
+            fuente = ""
+            req_racha = 2
+
+            if mem_res and pix_res:
+                u_mem = inferir_unidad_de_nombre(mem_res.get("unidad", ""))
+                u_pix = inferir_unidad_de_nombre(pix_res.get("unidad", ""))
+                if u_mem and u_pix and u_mem == u_pix:
+                    candidata_u = u_mem
+                    conf = min(0.99, round(mem_res["conf"] * 0.62 + pix_res["conf"] * 0.48, 3))
+                    fuente = "memoria + pantalla"
+                    perfil_obj = pix_res.get("perfil_sugerido")
+                    req_racha = 2
+                elif mem_res.get("conf", 0.0) >= 0.68 and mem_res.get("conf", 0.0) >= pix_res.get("conf", 0.0) + 0.14:
+                    candidata_u = u_mem
+                    conf = float(mem_res["conf"])
+                    fuente = mem_res.get("fuente", "memoria")
+                    req_racha = 2
+                elif pix_res.get("perfil_sugerido") and pix_res.get("conf", 0.0) >= 0.78:
+                    candidata_u = u_pix or pix_res.get("unidad")
+                    conf = float(pix_res["conf"])
+                    fuente = pix_res.get("fuente", "pantalla")
+                    perfil_obj = pix_res.get("perfil_sugerido")
+                    req_racha = 2
+                else:
+                    self._candidato = None
+                    self._racha = 0
+                    return None
+            elif mem_res and mem_res.get("conf", 0.0) >= 0.50:
+                candidata_u = inferir_unidad_de_nombre(mem_res.get("unidad", "")) or mem_res.get("unidad")
+                conf = float(mem_res["conf"])
+                fuente = mem_res.get("fuente", "memoria")
+                req_racha = 2
+            elif pix_res and pix_res.get("conf", 0.0) >= 0.60:
+                candidata_u = inferir_unidad_de_nombre(pix_res.get("unidad", "")) or pix_res.get("unidad")
+                conf = float(pix_res["conf"])
+                fuente = pix_res.get("fuente", "pantalla")
+                perfil_obj = pix_res.get("perfil_sugerido")
+                req_racha = 2 if perfil_obj else 3
+            else:
+                self._candidato = None
+                self._racha = 0
+                return None
+
+            if not perfil_obj or perfil_obj not in (perfiles or {}):
+                perfil_obj = resolver_perfil_por_unidad(candidata_u, perfiles, perfil_activo=perfil_activo)
+
+            if not candidata_u or not perfil_obj:
+                return None
+
+            self.ultima_unidad = UNIDADES_PATAPON.get(candidata_u, {}).get("nombre", candidata_u.capitalize())
+            self.ultima_fuente = fuente
+            self.ultima_conf = conf
+
+            if perfil_obj == perfil_activo:
+                self._candidato = None
+                self._racha = 0
+                return None
+            if t < self._silenciar_hasta or (t - self._ultimo_cambio_t) < 4.0:
+                self._candidato = None
+                self._racha = 0
+                return None
+
+            if self._candidato == perfil_obj:
+                self._racha += 1
+            else:
+                self._candidato = perfil_obj
+                self._racha = 1
+
+            if self._racha < req_racha:
+                return None
+
+            self._ultimo_cambio_t = t
+            self._racha = 0
+            return {
+                "perfil": perfil_obj,
+                "unidad": self.ultima_unidad,
+                "unidad_clave": candidata_u,
+                "fuente": fuente,
+                "conf": conf,
+            }
+
+    def iniciar(self, get_perfiles_fn, get_activo_fn, get_activo_farm_fn=None, get_vel_fn=None):
+        if self._hilo is not None and self._hilo.is_alive():
+            return
+        self._get_perfiles_fn = get_perfiles_fn
+        self._get_activo_fn = get_activo_fn
+        self._get_activo_farm_fn = get_activo_farm_fn
+        self._get_vel_fn = get_vel_fn
+        self._parar.clear()
+        self._hilo = threading.Thread(target=self._bucle, name="profile-autodetect", daemon=True)
+        self._hilo.start()
+
+    def detener(self):
+        self._parar.set()
+        h = self._hilo
+        if h is not None and h.is_alive() and threading.current_thread() is not h:
+            try:
+                h.join(timeout=0.4)
+            except Exception:
+                pass
+        self._hilo = None
+
+    def _bucle(self):
+        while not self._parar.is_set():
+            farm_on = bool(self._get_activo_farm_fn()) if callable(self._get_activo_farm_fn) else False
+            vel_act = float(self._get_vel_fn()) if callable(self._get_vel_fn) else 1.0
+            espera = 3.2 if (farm_on and vel_act >= 2.5) else 1.6
+            if self._parar.wait(espera):
+                break
+            if not self.habilitado or not WIN:
+                continue
+            try:
+                hwnd, _, minz = buscar_ppsspp_info()
+                if not hwnd or minz:
+                    continue
+                perfiles = dict(self._get_perfiles_fn()) if callable(self._get_perfiles_fn) else {}
+                activo = self._get_activo_fn() if callable(self._get_activo_fn) else None
+                mem_res = self.monitor_mem.escanear(hwnd)
+                emb, we, he, uni, wu, hu = capturar_hud_unidad(hwnd)
+                pix_res = analizar_pixels_unidad(emb, we, he, uni, wu, hu, perfiles=perfiles) if emb else None
+                decision = self.evaluar_muestra(mem_res, pix_res, perfiles, perfil_activo=activo)
+                if decision and callable(self.al_cambiar):
+                    self.al_cambiar(decision)
+            except Exception:
+                pass
+
+
 class CerebroIA:
     """IA interna adaptativa: aprende BPM, fase y tendencia de deriva por velocidad para mantener el Fever."""
 
@@ -3118,6 +4013,7 @@ class Farmer:
         self.e_hist = collections.deque(maxlen=60)
         self._id_est_aplicado = 0
         self._audio_fll_streak = 0
+        self._autocal_aplicada = False
         self.ia_activa = True
         self.sonido_fever = False
         self.detectar_habilidad = True
@@ -3285,6 +4181,7 @@ class Farmer:
         self.bpm_ema.reiniciar()
         self._id_est_aplicado = 0
         self._audio_fll_streak = 0
+        self._autocal_aplicada = False
         self.audio_bpm_est = None
         self.e_ms = None
         self.audio = None
@@ -3726,6 +4623,8 @@ class Farmer:
                 if tomas and e.name == tomas[-1][1] and t - tomas[-1][0] < min(0.15, 0.4 * p):
                     return
                 tomas.append((t, e.name))
+                if self.audio is not None:
+                    self.audio.registrar_hit(t)
                 ev.set()
 
         h = self.kb.hook(cb)
@@ -3764,6 +4663,35 @@ class Farmer:
         sd = (sum((o - ancla) ** 2 for o in buenos) / len(buenos)) ** 0.5 * 1000
         self.log(f"Detecté {len(buenos)} golpes tuyos: tu ritmo varió ±{sd:.0f} ms; el error del inicio queda en "
                  f"≈ ±{sd / max(1, len(buenos)) ** 0.5:.0f} ms (con 1 solo golpe sería ±{sd:.0f} ms).")
+        if self.audio is not None and self.audio.activo:
+            try:
+                est_ini = self.audio.estimar(p, ancho=0.035, ventana=10.0, minimo=8)
+            except Exception:
+                est_ini = None
+            if est_ini and est_ini.get("conf", 0.0) >= 0.32:
+                vel = sanear_velocidad(self.velocidad)
+                autocal = calcular_autocalibracion_inicio(
+                    inicio_modo="tecla",
+                    obj_real=ancla,
+                    est=est_ini,
+                    vel=vel,
+                    bpm_actual=self.bpm,
+                    bpm_base=self.bpm,
+                    auto_bpm=self.auto_bpm,
+                )
+                if autocal:
+                    self.bpm_ema.actualizar(autocal["bpm_medido"], conf=est_ini["conf"], vel=vel)
+                    if autocal["bpm_calibrado"] is not None:
+                        self.bpm = autocal["bpm_calibrado"]
+                        self.B0 = self.bpm
+                        self.audio.p0 = self.periodo_efectivo()
+                    lat_s = autocal["err_ms"] / 1000.0
+                    if abs(lat_s) <= 0.045:
+                        ancla += lat_s * 0.30
+                        self.e_ref = self._envolver_fase(lat_s * 0.70, est_ini["periodo"])
+                    self._autocal_aplicada = True
+                    self.log(f">>> Auto-calibración automática: {self.bpm:.3f} BPM · latencia inicio {autocal['err_ms']:+.0f} ms ({vel:g}x).")
+                    self._csv("autocal_ini", f"bpm={self.bpm:.3f};err_ms={autocal['err_ms']:+.1f};conf={est_ini['conf']:.2f}")
         self._csv("ancla", f"golpes={len(buenos)};sd_ms={sd:.0f}")
         return ancla, ncmd
 
@@ -3812,6 +4740,34 @@ class Farmer:
         bpm_medido = res_ema["bpm_ema"] if res_ema else round(bpm_inst, 3)
         self.audio_bpm_est = bpm_medido
         self.e_hist.append((ahora, e))
+
+        # Auto-calibración automática integrada al recibir el primer compás WASAPI fiable
+        if not self._autocal_aplicada and self.e_ref is None and est["conf"] >= 0.34:
+            autocal = calcular_autocalibracion_inicio(
+                inicio_modo=self.inicio,
+                obj_real=obj_real,
+                est=est,
+                vel=vel,
+                bpm_actual=self.bpm,
+                bpm_base=self.B0,
+                auto_bpm=self.auto_bpm,
+                ahora=ahora,
+            )
+            self._autocal_aplicada = True
+            if autocal:
+                if autocal["bpm_calibrado"] is not None:
+                    self._poner_bpm(autocal["bpm_calibrado"], "autocal")
+                    self.B0 = self.bpm
+                if self.inicio == "ya" and autocal["e_ref_obj"] is not None:
+                    self.e_ref = autocal["e_ref_obj"]
+                    corr_ini = autocal["offset_objetivo_s"]
+                    self.log(f">>> Auto-calibración automática: {self.bpm:.3f} BPM · compás alineado ({autocal['err_ms']:+.0f} ms en {vel:g}x).")
+                    self._csv("autocal_ya", f"bpm={self.bpm:.3f};err_ms={autocal['err_ms']:+.1f};conf={est['conf']:.2f}")
+                    self._ultima_corr_pll_ms = round(corr_ini * 1000.0, 2)
+                    return corr_ini
+                elif autocal["bpm_calibrado"] is not None:
+                    self.log(f">>> Auto-calibración automática: BPM ajustado a {self.bpm:.3f} ({vel:g}x).")
+
         if self.auto_bpm and est["conf"] >= 0.30 and abs(bpm_medido - self.B0) <= 1.0:
             self._audio_fll_streak += 1
             if self._audio_fll_streak >= 2:
@@ -4771,12 +5727,15 @@ def gui(dry_run=False):
     perfiles_estado = perfiles_por_defecto()
     perfil_activo_estado = [next(iter(perfiles_estado))]
     var_perfil_nombre = tk.StringVar(value=perfil_activo_estado[0])
+    var_auto_perfil = tk.BooleanVar(value=True)
+    auto_perfil_q = queue.Queue()
 
     p0 = panel(col_izq, "PERFILES DE CLASE / UNIDAD", boton_der=("Restaurar base", lambda: _fn_restaurar_perfiles[0]()))
     _fn_aplicar_perfil = [lambda *_a: None]
     _fn_guardar_perfil = [lambda *_a: None]
     _fn_eliminar_perfil = [lambda *_a: None]
     _fn_restaurar_perfiles = [lambda *_a: None]
+    _fn_toggle_auto_perfil = [lambda *_a: None]
 
     p0.grid_columnconfigure(1, weight=1)
     lbl(p0, "Perfil", fg="#4a2e16").grid(row=0, column=0, sticky="w", padx=(0, 8), pady=(0, 5))
@@ -4803,6 +5762,20 @@ def gui(dry_run=False):
         bg=TARJETA_CLARA, fg="#5a3a1e", font=F_MINI, anchor="w", justify="left", wraplength=355, padx=8, pady=4
     )
     lbl_perfil_resumen.pack(fill="x")
+    lbl_perfil_autodet = tk.Label(
+        p0_info,
+        text="Auto-detectar: vigilando PPSSPP (memoria y píxeles)",
+        bg=TARJETA_CLARA, fg="#6e4b28", font=F_MINI, anchor="w", justify="left", wraplength=355, padx=8, pady=(0, 4)
+    )
+    lbl_perfil_autodet.pack(fill="x")
+    tk.Checkbutton(
+        p0,
+        text="Auto-detectar unidad y cambiar perfil automáticamente",
+        variable=var_auto_perfil,
+        command=lambda: _fn_toggle_auto_perfil[0](),
+        bg=PERG, fg=TINTA, selectcolor=TARJETA_CALIDA,
+        activebackground=PERG, activeforeground=TINTA, font=F_PEQ,
+    ).grid(row=3, column=0, columnspan=3, sticky="w", pady=(5, 0))
 
     p1 = panel(col_izq, "01 · ELIGE TU REDOBLE")
     p1.grid_columnconfigure(0, weight=1)
@@ -5577,6 +6550,7 @@ def gui(dry_run=False):
                    "minimizar_bandeja": bool(var_min_bandeja.get()),
                    "accion_habilidad": ACCION_LABEL_A_CLAVE.get(var_accion_hab.get(), "pausar"),
                    "buscar_actualizaciones": bool(cfg_updates[0]),
+                   "auto_perfil": bool(var_auto_perfil.get()),
                    "perfil_activo": perfil_activo_estado[0],
                    "perfiles": dict(perfiles_estado),
                    "e_ref_ms": None if f.e_ref is None else f.e_ref * 1000.0, "aguante": f.aguante_hist}
@@ -5589,6 +6563,11 @@ def gui(dry_run=False):
         except Exception as e:
             cola.put(f"No se pudo guardar la configuración: {e}")
 
+    auto_detector = AutoDetectorPerfil(
+        al_cambiar=auto_perfil_q.put,
+        log_fn=lambda m: cola.put(str(m)),
+    )
+
     def _refrescar_lista_perfiles(nombre_sel=None):
         nombres = list(perfiles_estado.keys())
         cb_perfil.config(values=nombres)
@@ -5600,19 +6579,25 @@ def gui(dry_run=False):
         if sel in perfiles_estado:
             lbl_perfil_resumen.config(text=f"Preset: {resumen_perfil_texto(perfiles_estado[sel])}")
 
-    def aplicar_perfil_ui(nombre=None):
+    def aplicar_perfil_ui(nombre=None, manual=True):
         nom = str(nombre if nombre is not None else var_perfil_nombre.get()).strip()
         if nom not in perfiles_estado:
             cola.put(f"! Perfil '{nom}' no encontrado. Pulsa 'Guardar perfil' para crearlo.")
             return False
+        if manual:
+            auto_detector.marcar_manual(12.0)
         p = sanear_perfil(perfiles_estado[nom])
         perfil_activo_estado[0] = nom
         var_perfil_nombre.set(nom)
         for idx_p, cb in enumerate(combos):
             cb.set(p["cmds"][idx_p])
-        poner(e_bpm, f"{p['bpm']:.3f}")
-        poner(e_fase, f"{p['fase']:.0f}")
-        validar_fase_visual()
+        en_marcha = f.activo()
+        conservar_reloj = (not manual) and en_marcha and (f.e_ref is not None or f._audio_ok())
+        vel_previa = f.velocidad
+        if not conservar_reloj:
+            poner(e_bpm, f"{p['bpm']:.3f}")
+            poner(e_fase, f"{p['fase']:.0f}")
+            validar_fase_visual()
         poner_vel(p["velocidad"])
         sp_ncmd.delete(0, "end")
         sp_ncmd.insert(0, str(p["ncmd"]))
@@ -5620,13 +6605,20 @@ def gui(dry_run=False):
         f.secuencia = leer_secuencia()
         f.slots_cola = leer_slots_cola()
         f.slot_cola_idx = 0
-        f.bpm = p["bpm"]
-        f.fase_ms = p["fase"]
+        if not conservar_reloj:
+            f.bpm = p["bpm"]
+            f.B0 = p["bpm"]
+            f.fase_ms = p["fase"]
+        if en_marcha and abs(vel_previa - p["velocidad"]) > 0.01:
+            f._autocal_aplicada = False
         f.inicio_comandos = p["ncmd"]
+        if f.audio is not None:
+            f.audio.p0 = f.periodo_efectivo()
         actualizar_hab_cfg()
         lbl_perfil_resumen.config(text=f"Preset activo: {resumen_perfil_texto(p)}")
         guardar_config(False)
-        cola.put(f">>> Perfil aplicado: {nom} ({resumen_perfil_texto(p)})")
+        if manual:
+            cola.put(f">>> Perfil aplicado: {nom} ({resumen_perfil_texto(p)})")
         return True
 
     def guardar_perfil_ui():
@@ -5646,14 +6638,29 @@ def gui(dry_run=False):
             "ncmd": max(1, min(3, num(sp_ncmd, int, 2))),
             "accion_habilidad": ACCION_LABEL_A_CLAVE.get(var_accion_hab.get(), "pausar"),
         }
+        prev_p = perfiles_estado.get(nom_in)
+        if isinstance(prev_p, dict) and prev_p.get("firma_pixel"):
+            raw["firma_pixel"] = prev_p["firma_pixel"]
+        if WIN:
+            try:
+                hwnd_cap, _, minz_cap = buscar_ppsspp_info()
+                if hwnd_cap and not minz_cap:
+                    emb_c, we_c, he_c, uni_c, wu_c, hu_c = capturar_hud_unidad(hwnd_cap)
+                    firma_cap = extraer_firma_pixel_unidad(emb_c, we_c, he_c, uni_c, wu_c, hu_c) if emb_c else None
+                    if firma_cap:
+                        raw["firma_pixel"] = firma_cap
+            except Exception:
+                pass
         try:
             nom = guardar_perfil_en_diccionario(perfiles_estado, nom_in, raw)
         except ValueError as err:
             cola.put(f"! {err}")
             return False
+        auto_detector.marcar_manual(6.0)
         _refrescar_lista_perfiles(nom)
         guardar_config(False)
-        cola.put(f">>> Perfil guardado: {nom} ({resumen_perfil_texto(perfiles_estado[nom])})")
+        extra_firma = " + firma visual PPSSPP" if perfiles_estado[nom].get("firma_pixel") else ""
+        cola.put(f">>> Perfil guardado: {nom} ({resumen_perfil_texto(perfiles_estado[nom])}{extra_firma})")
         return True
 
     def eliminar_perfil_ui():
@@ -5676,12 +6683,23 @@ def gui(dry_run=False):
         else:
             cola.put("Todos los perfiles base ya estaban presentes.")
 
-    _fn_aplicar_perfil[0] = aplicar_perfil_ui
+    def toggle_auto_perfil_ui():
+        on = bool(var_auto_perfil.get())
+        auto_detector.habilitado = on
+        if on:
+            auto_detector.reiniciar_estado()
+            cola.put(">>> Auto-detección de unidad activada (memoria y píxeles de PPSSPP).")
+        else:
+            cola.put("Auto-detección de unidad desactivada.")
+        guardar_config(False)
+
+    _fn_aplicar_perfil[0] = lambda: aplicar_perfil_ui(manual=True)
     _fn_guardar_perfil[0] = guardar_perfil_ui
     _fn_eliminar_perfil[0] = eliminar_perfil_ui
     _fn_restaurar_perfiles[0] = restaurar_perfiles_ui
-    cb_perfil.bind("<<ComboboxSelected>>", lambda _e: aplicar_perfil_ui())
-    cb_perfil.bind("<Return>", lambda _e: aplicar_perfil_ui() if var_perfil_nombre.get().strip() in perfiles_estado else guardar_perfil_ui())
+    _fn_toggle_auto_perfil[0] = toggle_auto_perfil_ui
+    cb_perfil.bind("<<ComboboxSelected>>", lambda _e: aplicar_perfil_ui(manual=True))
+    cb_perfil.bind("<Return>", lambda _e: aplicar_perfil_ui(manual=True) if var_perfil_nombre.get().strip() in perfiles_estado else guardar_perfil_ui())
 
     p3 = panel(col_der, "03 · ¡A FARMEAR!", boton_der=("Guardar .json", lambda: guardar_config(True)))
     p3.grid_columnconfigure(0, weight=1)
@@ -6127,6 +7145,8 @@ def gui(dry_run=False):
                 f.aguante_hist = [float(x) for x in aguante if isinstance(x, (int, float))][-5:]
             else:
                 f.aguante_hist = []
+            var_auto_perfil.set(bool(c.get("auto_perfil", True)))
+            auto_detector.habilitado = bool(var_auto_perfil.get())
             perfiles_c, activo_c = cargar_perfiles_desde_config(c)
             perfiles_estado.clear()
             perfiles_estado.update(perfiles_c)
@@ -6225,6 +7245,34 @@ def gui(dry_run=False):
                     barra_ver.bind("<Button-1>", _abrir_url_actualizacion)
         except queue.Empty:
             pass
+        try:
+            while True:
+                dec = auto_perfil_q.get_nowait()
+                if isinstance(dec, dict) and dec.get("perfil") in perfiles_estado:
+                    if dec["perfil"] != perfil_activo_estado[0]:
+                        if aplicar_perfil_ui(dec["perfil"], manual=False):
+                            cola.put(
+                                f">>> Auto-perfil: detectado {dec['unidad']} ({dec['fuente']}, "
+                                f"conf {int(round(dec['conf'] * 100))}%) -> '{dec['perfil']}'."
+                            )
+        except queue.Empty:
+            pass
+        if not bool(var_auto_perfil.get()):
+            ui_cfg("auto_perfil_lbl", lbl_perfil_autodet, text="Auto-detectar: desactivado", fg=MARRON)
+        elif auto_detector.ultima_unidad:
+            ui_cfg(
+                "auto_perfil_lbl",
+                lbl_perfil_autodet,
+                text=f"Unidad detectada: {auto_detector.ultima_unidad} ({auto_detector.ultima_fuente})",
+                fg=VERDE,
+            )
+        else:
+            ui_cfg(
+                "auto_perfil_lbl",
+                lbl_perfil_autodet,
+                text="Auto-detectar: vigilando PPSSPP (memoria y píxeles)",
+                fg="#6e4b28",
+            )
         if not cola.empty():
             texto.config(state="normal")
             try:
@@ -6381,6 +7429,10 @@ def gui(dry_run=False):
         _cerrando_gui[0] = True
         _en_bandeja[0] = False
         try:
+            auto_detector.detener()
+        except Exception:
+            pass
+        try:
             bandeja.cerrar()
         except Exception:
             pass
@@ -6405,6 +7457,13 @@ def gui(dry_run=False):
     cargar_config()
     refrescar_primero()
     refrescar_auditoria(forzar=True)
+    if not dry_run:
+        auto_detector.iniciar(
+            get_perfiles_fn=perfiles_estado.copy,
+            get_activo_fn=lambda: perfil_activo_estado[0],
+            get_activo_farm_fn=f.activo,
+            get_vel_fn=lambda: f.velocidad,
+        )
     if not dry_run and cfg_updates[0]:
         iniciar_comprobacion_actualizaciones(
             actualizacion_q.put,
