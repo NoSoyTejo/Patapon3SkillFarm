@@ -1302,6 +1302,9 @@ class CerebroIA:
         self._rec_racha_antes = 0
         self._rec_salud_streak = 0
         self._tendencia_ms_s = 0.0
+        # Debounce para guardado JSON (evita I/O en bucle caliente)
+        self._guardar_timer = None
+        self._guardar_pendiente = False
         self.cargar()
 
     def _clave(self, vel):
@@ -1320,6 +1323,18 @@ class CerebroIA:
         return json.dumps(self.datos, ensure_ascii=False, indent=1)
 
     def _programar_guardado(self):
+        # Debounce: guardar cada 5s maximo, no en cada comando
+        self._guardar_pendiente = True
+        if self._guardar_timer is None:
+            self._guardar_timer = threading.Timer(5.0, self._guardar_ahora)
+            self._guardar_timer.daemon = True
+            self._guardar_timer.start()
+
+    def _guardar_ahora(self):
+        self._guardar_timer = None
+        if not self._guardar_pendiente:
+            return
+        self._guardar_pendiente = False
         if self._guardar_fn:
             self._guardar_fn(self.ruta, self.snapshot_json())
         else:
@@ -1328,6 +1343,13 @@ class CerebroIA:
                     fh.write(self.snapshot_json())
             except OSError:
                 pass
+
+    def forzar_guardado(self):
+        """Guardar inmediatamente (al parar farm)."""
+        if self._guardar_timer:
+            self._guardar_timer.cancel()
+            self._guardar_timer = None
+        self._guardar_ahora()
 
     def perfil(self, vel):
         return self.datos.get("perfiles", {}).get(self._clave(vel))
@@ -2104,6 +2126,11 @@ class Farmer:
     def detener(self):
         self.stop.set()
         self.go.set()
+        # Forzar guardado de memoria IA al parar
+        try:
+            self.ia.forzar_guardado()
+        except Exception:
+            pass
 
     def alternar_pausa(self):
         if not self.activo():
