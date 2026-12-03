@@ -4429,6 +4429,14 @@ def gui(dry_run=False):
     def cerrar():
         guardar_config()
         f.detener()
+        # Cerrar handle del mutex de instancia unica
+        global _instancia
+        if WIN and _instancia:
+            try:
+                kernel32.CloseHandle(_instancia[0])
+            except Exception:
+                pass
+            _instancia.clear()
         root.destroy()
 
     root.protocol("WM_DELETE_WINDOW", cerrar)
