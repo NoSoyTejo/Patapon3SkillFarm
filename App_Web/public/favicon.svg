@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="sky" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#3f0e0b"/>
+      <stop offset="52%" stop-color="#9c3c18"/>
+      <stop offset="100%" stop-color="#f2a229"/>
+    </linearGradient>
+    <radialGradient id="sunGlow" cx="56%" cy="46%" r="50%">
+      <stop offset="0%" stop-color="#fff4c4" stop-opacity="1"/>
+      <stop offset="55%" stop-color="#ffd86b" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#f2a229" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="circleClip">
+      <circle cx="128" cy="128" r="104"/>
+    </clipPath>
+  </defs>
+
+  <!-- Base oscura marco -->
+  <circle cx="128" cy="128" r="123" fill="#120a06"/>
+
+  <!-- Aro Fever de 6 colores (igual que LiveDrums) -->
+  <g fill="none" stroke-width="14" stroke-linecap="butt">
+    <path d="M 128 15 A 113 113 0 0 1 225.86 71.5" stroke="#ff3b30"/>
+    <path d="M 225.86 71.5 A 113 113 0 0 1 225.86 184.5" stroke="#ff9500"/>
+    <path d="M 225.86 184.5 A 113 113 0 0 1 128 241" stroke="#ffd60a"/>
+    <path d="M 128 241 A 113 113 0 0 1 30.14 184.5" stroke="#34c759"/>
+    <path d="M 30.14 184.5 A 113 113 0 0 1 30.14 71.5" stroke="#32ade6"/>
+    <path d="M 30.14 71.5 A 113 113 0 0 1 128 15" stroke="#af52de"/>
+  </g>
+  <!-- Borde exterior e interior nítido -->
+  <circle cx="128" cy="128" r="121.5" fill="none" stroke="#120a06" stroke-width="3.5"/>
+  <circle cx="128" cy="128" r="105.5" fill="none" stroke="#120a06" stroke-width="4.5"/>
+
+  <!-- Escena interior Patapon (atardecer + sol + guerrero) -->
+  <g clip-path="url(#circleClip)">
+    <rect x="18" y="18" width="220" height="220" fill="url(#sky)"/>
+    <circle cx="145" cy="122" r="85" fill="url(#sunGlow)"/>
+    <circle cx="145" cy="122" r="58" fill="#ffe9a8" stroke="#fbd36b" stroke-width="3.5"/>
+
+    <!-- Colinas silueta -->
+    <path d="M 18 193 L 66 175 L 116 189 L 172 173 L 238 189 L 238 242 L 18 242 Z" fill="#120a06"/>
+
+    <!-- Guerrero Patapon central (grande, nítido y con lanza) -->
+    <!-- Lanza -->
+    <line x1="178" y1="53" x2="178" y2="214" stroke="#120a06" stroke-width="8.5" stroke-linecap="round"/>
+    <polygon points="178,32 163,68 193,68" fill="#120a06"/>
+    <!-- Piernas -->
+    <rect x="101" y="164" width="17" height="38" rx="4.5" fill="#120a06"/>
+    <rect x="132" y="164" width="17" height="38" rx="4.5" fill="#120a06"/>
+    <!-- Casco / Cresta estilo Tatepon/Yaripon -->
+    <path d="M 93 73 C 109 54, 147 54, 162 75 L 147 84 L 106 84 Z" fill="#120a06"/>
+    <!-- Cuerpo circular icónico -->
+    <circle cx="125" cy="126" r="49" fill="#120a06"/>
+    <!-- Ojo crema brillante + pupila -->
+    <circle cx="126" cy="124" r="31.5" fill="#fff4d4"/>
+    <circle cx="131" cy="124" r="14" fill="#120a06"/>
+    <!-- Brillo especular en el ojo -->
+    <circle cx="122.5" cy="115.5" r="4.8" fill="#ffffff" fill-opacity="0.92"/>
+  </g>
+</svg>

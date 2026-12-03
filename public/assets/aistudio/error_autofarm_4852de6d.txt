@@ -1,0 +1,13 @@
+Traceback (most recent call last):
+  File "C:\Users\Administrator\Downloads\Patapon3SkillFarm-main\App_Windows\AutoFarm_Patapon.pyw", line 13, in <module>
+    autofarm_patapon.lanzar_gui()
+  File "C:\Users\Administrator\Downloads\Patapon3SkillFarm-main\App_Windows\autofarm_patapon.py", line 2722, in lanzar_gui
+    gui()
+  File "C:\Users\Administrator\Downloads\Patapon3SkillFarm-main\App_Windows\autofarm_patapon.py", line 2247, in gui
+    lbl_ppsspp = tk.Label(box_enlace, text="Buscando ventana de PPSSPP...", bg=TARJETA_CALIDA, fg=MARRON,
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\AppData\Local\Programs\Python\Python312\Lib\tkinter\__init__.py", line 3250, in __init__
+    Widget.__init__(self, master, 'label', cnf, kw)
+  File "C:\Users\Administrator\AppData\Local\Programs\Python\Python312\Lib\tkinter\__init__.py", line 2661, in __init__
+    self.tk.call(
+_tkinter.TclError: bad screen distance "4 1"

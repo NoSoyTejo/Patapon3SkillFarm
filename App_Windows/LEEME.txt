@@ -1,0 +1,24 @@
+AUTO-FARM PATAPON 3 DXD v5.3 (EDICIÓN FINAL) - WINDOWS (.EXE / .PYW) + PPSSPP
+==============================================================================
+
+1. REQUISITO PREVIO (una sola vez):
+   - Instala Python 3.10+ (marca "Add Python to PATH") si vas a usar .pyw o compilar el .exe.
+   - Instala el driver ViGEmBus (mando virtual Xbox 360 para PPSSPP en segundo plano).
+
+2. INSTALADOR VISUAL (RECOMENDADO) O .EXE / .PYW:
+   - Opción visual (sin consola .bat): haz doble clic en "Instalador_Patapon.pyw". Abre un asistente gráfico que revisa ViGEmBus, instala dependencias con barra de progreso, compila "AutoFarm_Patapon.exe" con ViGEmClient.dll (--collect-all vgamepad) y crea accesos directos en Escritorio/Menú Inicio.
+   - Instalador clásico de Windows (Setup.exe): si tienes Inno Setup 6, compila "Instalador_Patapon.iss" (o márcalo dentro de Instalador_Patapon.pyw) para generar "Setup_AutoFarm_Patapon3_v5.3.exe" con desinstalador.
+   - Ejecución rápida o alternativa .bat: abre "AutoFarm_Patapon.pyw" tras instalar dependencias, o usa "crear_exe.bat" (detecta UPX automáticamente si está instalado).
+
+3. VINCULACIÓN CON PPSSPP:
+   - Abre PPSSPP Gold dentro de una misión.
+   - El panel "AFINADOR DE RITMO Y PPSSPP" muestra si PPSSPP está conectado o minimizado, y tiene botón "Traer PPSSPP".
+   - En PPSSPP: Configuración > Controles > Mapeo de botones (Xbox: X=Pata, B=Pon, Y=Chaka, A=Don).
+   - Desactiva "Pausar cuando no esté enfocado" en PPSSPP.
+
+4. EVITAR PERDER EL FEVER (COMANDO ~30) Y PILOTO IA AUTÓNOMO:
+   - Mantén activa la casilla "Piloto IA autónomo (visión de movimientos + aprendizaje)" junto con "Sincronizar con el audio del juego (WASAPI)" y las notificaciones sonoras de Fever.
+   - La IA observa los movimientos y el pulso visual de PPSSPP (GDI 48x27 en segundo plano), refuerza automáticamente cada racha estable en "autofarm_ia_memoria.json" (por velocidad 1x..4x) y aplica un reajuste suave basado en la media móvil de las últimas 5 muestras de deriva para no romper el Fever.
+   - Detección de habilidad (Patapon 3 DXD + Madwig QoL): combina audio y la notificación en pantalla de subida o dominio al 100% de Habilidad de Clase, pausando o cambiando al siguiente comando según lo que elijas.
+   - Si usas Modo Acelerado en PPSSPP (Configuración > Velocidad alternativa): NO pongas "0% (ilimitado)", pon un porcentaje FIJO (ej. 200% = 2x, 300% = 3x) y elige la misma velocidad (1x..4x) en el programa.
+   - Atajos globales: Ctrl+Alt+S (empezar ya / pausa) · Ctrl+Alt+Q (detener) · Ctrl+Alt+F (perdí el Fever) · Ctrl+Alt+G (Fever bien).

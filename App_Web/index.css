@@ -1,0 +1,255 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-display: "Barlow Condensed", Impact, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  body {
+    margin: 0;
+    background-color: #24160f;
+    color: #3a2210;
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  [role="button"]:focus-visible {
+    outline: 2px solid #f4a62a;
+    outline-offset: 2px;
+  }
+}
+
+.patapon-scroll::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+.patapon-scroll::-webkit-scrollbar-track {
+  background: #140b06;
+}
+
+.patapon-scroll::-webkit-scrollbar-thumb {
+  background: #6e4724;
+  border-radius: 5px;
+  border: 2px solid #140b06;
+}
+
+.patapon-scroll::-webkit-scrollbar-thumb:hover {
+  background: #8f5729;
+}
+
+.patapon-workspace-scroll {
+  scrollbar-gutter: stable;
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  .patapon-workspace-scroll {
+    scrollbar-width: auto;
+    scrollbar-color: #8f5729 #140b06;
+  }
+}
+
+.patapon-workspace-scroll::-webkit-scrollbar {
+  width: 13px;
+  height: 13px;
+}
+
+.patapon-workspace-scroll::-webkit-scrollbar-track {
+  background: #160d07;
+  border-left: 1px solid #3a2210;
+  border-top: 1px solid #3a2210;
+}
+
+.patapon-workspace-scroll::-webkit-scrollbar-thumb {
+  background: #7a4a22;
+  border-radius: 6px;
+  border: 2px solid #160d07;
+}
+
+.patapon-workspace-scroll::-webkit-scrollbar-thumb:hover {
+  background: #a36630;
+}
+
+.patapon-workspace-scroll::-webkit-scrollbar-corner {
+  background: #160d07;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Estilos compactos y feedback visual específicos para escritorio Windows (.platform-windows) */
+.platform-windows {
+  --font-sans: "Plus Jakarta Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-display: "Barlow Condensed", "Impact", "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", "Consolas", ui-monospace, monospace;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+.platform-windows .patapon-main {
+  gap: 0.625rem;
+  padding: 0.625rem 0.75rem;
+}
+
+.platform-windows .patapon-col {
+  gap: 0.625rem;
+}
+
+.platform-windows .patapon-panel {
+  border-radius: 0.4375rem;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.36);
+}
+
+.platform-windows .patapon-panel-header {
+  padding: 0.375rem 0.75rem;
+}
+
+.platform-windows .patapon-panel-title {
+  font-size: 0.875rem;
+  letter-spacing: 0.055em;
+}
+
+.platform-windows .patapon-panel-body {
+  padding: 0.625rem 0.75rem;
+}
+
+.platform-windows .patapon-slot-row {
+  gap: 0.375rem;
+  padding: 0.3125rem 0.5rem;
+}
+
+.platform-windows .patapon-field-row {
+  gap: 0.375rem;
+  grid-template-columns: 84px 1fr;
+}
+
+.platform-windows .patapon-input,
+.platform-windows .patapon-select {
+  height: 1.8125rem;
+  border-radius: 0.3125rem;
+  padding-left: 0.375rem;
+  padding-right: 0.375rem;
+  font-size: 0.75rem;
+  transition: border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
+}
+
+.platform-windows #bpm-input,
+.platform-windows #fase-input {
+  width: 68px;
+}
+
+.platform-windows .patapon-input:hover:not(:disabled),
+.platform-windows .patapon-select:hover:not(:disabled) {
+  border-color: rgba(110, 71, 36, 0.95);
+  background-color: #fffdf6;
+}
+
+.platform-windows .patapon-input:focus,
+.platform-windows .patapon-input:focus-visible,
+.platform-windows .patapon-select:focus,
+.platform-windows .patapon-select:focus-visible {
+  border-color: #c98a14;
+  box-shadow: 0 0 0 2px rgba(244, 166, 42, 0.28), inset 0 1px 2px rgba(58, 34, 16, 0.08);
+  outline: none;
+}
+
+.platform-windows .patapon-primary-btn {
+  height: 2.625rem;
+  border-radius: 0.375rem;
+  font-size: 1.1875rem;
+  transition: transform 90ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.platform-windows .patapon-control-btn {
+  height: 2rem;
+  border-radius: 0.375rem;
+  font-size: 0.75rem;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 1px 2px rgba(18, 10, 6, 0.22);
+  transition: transform 90ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.platform-windows .patapon-stepper-btn {
+  height: 1.8125rem;
+  border-radius: 0.25rem;
+  padding-left: 0.3125rem;
+  padding-right: 0.3125rem;
+  font-size: 0.65625rem;
+  transition: transform 90ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.platform-windows .patapon-primary-btn:hover:not(:disabled),
+.platform-windows .patapon-control-btn:hover:not(:disabled),
+.platform-windows .patapon-stepper-btn:hover:not(:disabled) {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 2px 6px rgba(18, 10, 6, 0.3);
+}
+
+.platform-windows .patapon-primary-btn:active:not(:disabled),
+.platform-windows .patapon-control-btn:active:not(:disabled),
+.platform-windows .patapon-stepper-btn:active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow: inset 0 1px 2px rgba(18, 10, 6, 0.3);
+}
+
+.platform-windows .patapon-tuner-card {
+  padding: 0.4375rem 0.625rem;
+  font-size: 0.71875rem;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.platform-windows .patapon-tuner-card .patapon-control-btn {
+  height: 1.8125rem;
+  font-size: 0.6875rem;
+}
+
+.platform-windows .patapon-tuner-card:hover {
+  border-color: rgba(201, 138, 20, 0.55);
+}
+
+.platform-windows .patapon-workspace-inner {
+  min-width: 980px;
+}
+
+.platform-windows .patapon-log-box {
+  height: 7.25rem;
+  padding: 0.5rem 0.625rem;
+  font-size: 0.71875rem;
+  line-height: 1.42;
+}
+
+.platform-windows .patapon-skill-chart {
+  height: 8.25rem;
+}
+
+.platform-windows .patapon-chart-wrap {
+  padding-left: 0.75rem;
+  padding-right: 0.75rem;
+}
+
+.platform-windows .patapon-chart-wrap .patapon-panel {
+  margin-bottom: 0.625rem;
+}
+
+.platform-windows .patapon-chart-box {
+  height: 10.625rem;
+}
+
+.platform-windows .patapon-footer {
+  margin-left: 0.75rem;
+  margin-right: 0.75rem;
+  margin-bottom: 0.625rem;
+  padding: 0.375rem 0.75rem;
+  font-size: 0.71875rem;
+}
+

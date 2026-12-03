@@ -1,0 +1,7 @@
+{
+  "name": "Patapon 3 DXD Auto-Farm",
+  "description": "Web simulator and rhythm/drift trainer for the Patapon 3 DXD class-skill auto-farmer, preserving the tribal interface, tap-in sync, drift regression, and live drum telemetry.",
+  "requestFramePermissions": [
+    "microphone"
+  ]
+}
