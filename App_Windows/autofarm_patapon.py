@@ -3456,10 +3456,20 @@ def gui(dry_run=False):
     lbl(p2, "Toco al inicio", fg="#4a2e16").grid(row=3, column=0, sticky="w", padx=(0, 8), pady=5)
     fn = tk.Frame(p2, bg=PERG)
     fn.grid(row=3, column=1, columnspan=3, sticky="w", pady=5)
+    def _validar_ncmd(val):
+        if val == '':
+            return True
+        try:
+            v = int(val)
+            return 1 <= v <= 3
+        except ValueError:
+            return False
+    vcmd_ncmd = root.register(_validar_ncmd)
     sp_ncmd = tk.Spinbox(
         fn, from_=1, to=3, width=4, bg=CAMPO, fg=TINTA, font=F_NUM,
         relief="flat", bd=0, justify="center", buttonbackground=TARJETA_CALIDA,
-        highlightthickness=1, highlightbackground=BORDE_SUAVE, highlightcolor=DORADO
+        highlightthickness=1, highlightbackground=BORDE_SUAVE, highlightcolor=DORADO,
+        validate="key", validatecommand=(vcmd_ncmd, '%P')
     )
     sp_ncmd.delete(0, "end")
     sp_ncmd.insert(0, "2")
