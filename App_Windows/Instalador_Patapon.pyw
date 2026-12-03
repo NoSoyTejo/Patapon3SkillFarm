@@ -110,15 +110,18 @@ def construir_comando_pyinstaller(python_exe, vg_dir="", script_py="autofarm_pat
     return cmd
 
 
-def _crear_acceso_directo_windows(destino_lnk, target_exe, work_dir, descripcion):
+def _crear_acceso_directo_windows(destino_lnk, target_exe, work_dir, descripcion, icon_path=""):
     """Crea un acceso directo .lnk silencioso usando PowerShell COM WScript.Shell."""
     if sys.platform != "win32":
         return False
+    esc = lambda s: str(s).replace('"', '`"')
+    icono_final = icon_path if (icon_path and os.path.isfile(icon_path)) else target_exe
     ps = (
-        f'$s=(New-Object -COM WScript.Shell).CreateShortcut("{destino_lnk}");'
-        f'$s.TargetPath="{target_exe}";'
-        f'$s.WorkingDirectory="{work_dir}";'
-        f'$s.Description="{descripcion}";'
+        f'$s=(New-Object -COM WScript.Shell).CreateShortcut("{esc(destino_lnk)}");'
+        f'$s.TargetPath="{esc(target_exe)}";'
+        f'$s.WorkingDirectory="{esc(work_dir)}";'
+        f'$s.Description="{esc(descripcion)}";'
+        f'$s.IconLocation="{esc(icono_final)}";'
         f'$s.Save()'
     )
     r = subprocess.run(
@@ -437,13 +440,19 @@ def abrir_asistente():
             txt_log.insert("end", linea.rstrip() + "\n")
             txt_log.see("end")
             txt_log.config(state="disabled")
-        root.after(0, _poner)
+        try:
+            root.after(0, _poner)
+        except Exception:
+            pass
 
     def progreso_ui(pct, msg):
         def _act():
             barra["value"] = pct
             lbl_estado.config(text=msg)
-        root.after(0, _act)
+        try:
+            root.after(0, _act)
+        except Exception:
+            pass
 
     def ejecutar_subproceso(cmd, cwd):
         proc = subprocess.Popen(
@@ -464,7 +473,7 @@ def abrir_asistente():
             solo_pyw = not var_exe.get()
             if solo_pyw:
                 progreso_ui(8, "Copiando archivos para ejecución .pyw...")
-                for fname in ("autofarm_patapon.py", "AutoFarm_Patapon.pyw", ICONO_NOMBRE, "LEEME.txt"):
+                for fname in ("autofarm_patapon.py", "AutoFarm_Patapon.pyw", ICONO_NOMBRE, "LEEME.txt", "requirements.txt"):
                     src_f = os.path.join(origen, fname)
                     dst_f = os.path.join(dest, fname)
                     if os.path.isfile(src_f) and os.path.abspath(src_f) != os.path.abspath(dst_f):
@@ -511,22 +520,28 @@ def abrir_asistente():
                 log_ui(f">>> ¡Listo! Carpeta limpia con solo el .exe: {exe_final}")
 
             if var_inno.get() and inno_path and os.path.isfile(os.path.join(origen, "Instalador_Patapon.iss")):
-                progreso_ui(82, f"Generando Setup_AutoFarm_Patapon3_v{APP_VERSION}.exe con Inno Setup...")
-                with tempfile.TemporaryDirectory() as tmp_inno:
-                    shutil.copy2(exe_final, os.path.join(tmp_inno, EXE_NOMBRE))
-                    if os.path.isfile(os.path.join(origen, ICONO_NOMBRE)):
-                        shutil.copy2(os.path.join(origen, ICONO_NOMBRE), os.path.join(tmp_inno, ICONO_NOMBRE))
-                    shutil.copy2(os.path.join(origen, "Instalador_Patapon.iss"), os.path.join(tmp_inno, "Instalador_Patapon.iss"))
-                    rc = ejecutar_subproceso([inno_path, os.path.join(tmp_inno, "Instalador_Patapon.iss")], tmp_inno)
-                    setup_src = os.path.join(tmp_inno, "Output", f"Setup_AutoFarm_Patapon3_v{APP_VERSION}.exe")
-                    if rc == 0 and os.path.isfile(setup_src):
-                        setup_dst = os.path.join(dest, f"Setup_AutoFarm_Patapon3_v{APP_VERSION}.exe")
-                        shutil.copy2(setup_src, setup_dst)
-                        log_ui(f">>> Instalador clásico generado: {setup_dst}")
-                    else:
-                        log_ui("! Aviso: Inno Setup devolvió un error al compilar el Setup.exe.")
+                exe_inno_src = exe_final if os.path.isfile(exe_final) else os.path.join(origen, EXE_NOMBRE)
+                if not os.path.isfile(exe_inno_src):
+                    log_ui(f"! Aviso: no se encontró {EXE_NOMBRE}; se omitió la creación del Setup con Inno Setup.")
+                else:
+                    progreso_ui(82, f"Generando Setup_AutoFarm_Patapon3_v{APP_VERSION}.exe con Inno Setup...")
+                    with tempfile.TemporaryDirectory() as tmp_inno:
+                        shutil.copy2(exe_inno_src, os.path.join(tmp_inno, EXE_NOMBRE))
+                        if os.path.isfile(os.path.join(origen, ICONO_NOMBRE)):
+                            shutil.copy2(os.path.join(origen, ICONO_NOMBRE), os.path.join(tmp_inno, ICONO_NOMBRE))
+                        shutil.copy2(os.path.join(origen, "Instalador_Patapon.iss"), os.path.join(tmp_inno, "Instalador_Patapon.iss"))
+                        rc = ejecutar_subproceso([inno_path, os.path.join(tmp_inno, "Instalador_Patapon.iss")], tmp_inno)
+                        setup_src = os.path.join(tmp_inno, "Output", f"Setup_AutoFarm_Patapon3_v{APP_VERSION}.exe")
+                        if rc == 0 and os.path.isfile(setup_src):
+                            setup_dst = os.path.join(dest, f"Setup_AutoFarm_Patapon3_v{APP_VERSION}.exe")
+                            shutil.copy2(setup_src, setup_dst)
+                            log_ui(f">>> Instalador clásico generado: {setup_dst}")
+                        else:
+                            log_ui("! Aviso: Inno Setup devolvió un error al compilar el Setup.exe.")
 
             target_launch = exe_final if os.path.isfile(exe_final) else os.path.join(dest, "AutoFarm_Patapon.pyw")
+            ico_dest = os.path.join(dest, ICONO_NOMBRE)
+            ico_lnk = ico_dest if os.path.isfile(ico_dest) else os.path.join(origen, ICONO_NOMBRE)
             if var_atajos.get() and sys.platform == "win32":
                 progreso_ui(92, "Creando accesos directos...")
                 desk = os.path.join(os.environ.get("USERPROFILE", ""), "Desktop")
@@ -534,20 +549,31 @@ def abrir_asistente():
                 for folder in (desk, start_menu):
                     if folder and os.path.isdir(folder):
                         lnk = os.path.join(folder, f"{APP_NOMBRE}.lnk")
-                        ok_lnk = _crear_acceso_directo_windows(lnk, target_launch, dest, f"{APP_NOMBRE} v{APP_VERSION}")
+                        ok_lnk = _crear_acceso_directo_windows(
+                            lnk, target_launch, dest, f"{APP_NOMBRE} v{APP_VERSION}", icon_path=ico_lnk
+                        )
                         if ok_lnk:
                             log_ui(f">>> Acceso directo creado: {lnk}")
 
             exe_generado[0] = target_launch
             progreso_ui(100, "¡Instalación completada con éxito!")
-            root.after(0, lambda: btn_abrir.config(state="normal"))
+            try:
+                root.after(0, lambda: btn_abrir.config(state="normal"))
+            except Exception:
+                pass
         except Exception as exc:
             progreso_ui(0, f"Error: {exc}")
             log_ui(f"ERROR: {exc}")
-            root.after(0, lambda: messagebox.showerror(APP_NOMBRE, str(exc)))
+            try:
+                root.after(0, lambda: messagebox.showerror(APP_NOMBRE, str(exc)))
+            except Exception:
+                pass
         finally:
             instalando[0] = False
-            root.after(0, lambda: btn_instalar.config(state="normal"))
+            try:
+                root.after(0, lambda: btn_instalar.config(state="normal"))
+            except Exception:
+                pass
 
     def iniciar_instalacion():
         if instalando[0]:

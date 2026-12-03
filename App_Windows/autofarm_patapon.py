@@ -13,6 +13,7 @@ Auto-farm de class skills para Patapon 3 DXD en PPSSPP (PC, Windows).  v5.3 (Edi
 """
 import argparse
 import array
+import base64
 import bisect
 import collections
 import ctypes
@@ -21,11 +22,18 @@ import json
 import math
 import os
 import queue
+import re
+import subprocess
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
+import webbrowser
+from xml.sax.saxutils import escape as _xml_escape
 
 VERSION = "5.3"
+GITHUB_REPO_DEFAULT = "Patapon3SkillFarm/Patapon3SkillFarm"
 
 BOTONES = {"pata": "X", "pon": "B", "chaka": "Y", "don": "A"}
 TECLAS = {"pata": "a", "pon": "x", "chaka": "s", "don": "z"}
@@ -92,6 +100,132 @@ if WIN:
     gdi32.DeleteDC.argtypes = [ctypes.c_void_p]
     gdi32.DeleteDC.restype = ctypes.c_bool
 
+    shell32 = ctypes.windll.shell32
+
+    class _GUID(ctypes.Structure):
+        _fields_ = [
+            ("Data1", ctypes.c_uint32),
+            ("Data2", ctypes.c_uint16),
+            ("Data3", ctypes.c_uint16),
+            ("Data4", ctypes.c_ubyte * 8),
+        ]
+
+    class _NOTIFYICONDATAW(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", ctypes.c_uint32),
+            ("hWnd", ctypes.c_void_p),
+            ("uID", ctypes.c_uint32),
+            ("uFlags", ctypes.c_uint32),
+            ("uCallbackMessage", ctypes.c_uint32),
+            ("hIcon", ctypes.c_void_p),
+            ("szTip", ctypes.c_wchar * 128),
+            ("dwState", ctypes.c_uint32),
+            ("dwStateMask", ctypes.c_uint32),
+            ("szInfo", ctypes.c_wchar * 256),
+            ("uTimeoutOrVersion", ctypes.c_uint32),
+            ("szInfoTitle", ctypes.c_wchar * 64),
+            ("dwInfoFlags", ctypes.c_uint32),
+            ("guidItem", _GUID),
+            ("hBalloonIcon", ctypes.c_void_p),
+        ]
+
+    class _FLASHWINFO(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", ctypes.c_uint32),
+            ("hwnd", ctypes.c_void_p),
+            ("dwFlags", ctypes.c_uint32),
+            ("uCount", ctypes.c_uint32),
+            ("dwTimeout", ctypes.c_uint32),
+        ]
+
+    shell32.Shell_NotifyIconW.argtypes = [ctypes.c_uint32, ctypes.POINTER(_NOTIFYICONDATAW)]
+    shell32.Shell_NotifyIconW.restype = ctypes.c_bool
+    user32.LoadImageW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_uint, ctypes.c_int, ctypes.c_int, ctypes.c_uint]
+    user32.LoadImageW.restype = ctypes.c_void_p
+    user32.DestroyIcon.argtypes = [ctypes.c_void_p]
+    user32.DestroyIcon.restype = ctypes.c_bool
+    user32.CreateWindowExW.argtypes = [
+        ctypes.c_uint32, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint32,
+        ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+    ]
+    user32.CreateWindowExW.restype = ctypes.c_void_p
+    user32.DestroyWindow.argtypes = [ctypes.c_void_p]
+    user32.DestroyWindow.restype = ctypes.c_bool
+    user32.GetForegroundWindow.argtypes = []
+    user32.GetForegroundWindow.restype = ctypes.c_void_p
+    user32.FlashWindowEx.argtypes = [ctypes.POINTER(_FLASHWINFO)]
+    user32.FlashWindowEx.restype = ctypes.c_bool
+
+    class _POINT(ctypes.Structure):
+        _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+    class _MSG(ctypes.Structure):
+        _fields_ = [
+            ("hwnd", ctypes.c_void_p),
+            ("message", ctypes.c_uint),
+            ("wParam", ctypes.c_size_t),
+            ("lParam", ctypes.c_ssize_t),
+            ("time", ctypes.c_uint32),
+            ("pt", _POINT),
+        ]
+
+    _WNDPROC = ctypes.WINFUNCTYPE(
+        ctypes.c_ssize_t, ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t
+    )
+
+    class _WNDCLASSEXW(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", ctypes.c_uint),
+            ("style", ctypes.c_uint),
+            ("lpfnWndProc", _WNDPROC),
+            ("cbClsExtra", ctypes.c_int),
+            ("cbWndExtra", ctypes.c_int),
+            ("hInstance", ctypes.c_void_p),
+            ("hIcon", ctypes.c_void_p),
+            ("hCursor", ctypes.c_void_p),
+            ("hbrBackground", ctypes.c_void_p),
+            ("lpszMenuName", ctypes.c_wchar_p),
+            ("lpszClassName", ctypes.c_wchar_p),
+            ("hIconSm", ctypes.c_void_p),
+        ]
+
+    kernel32.GetModuleHandleW.argtypes = [ctypes.c_wchar_p]
+    kernel32.GetModuleHandleW.restype = ctypes.c_void_p
+    user32.RegisterClassExW.argtypes = [ctypes.POINTER(_WNDCLASSEXW)]
+    user32.RegisterClassExW.restype = ctypes.c_uint16
+    user32.UnregisterClassW.argtypes = [ctypes.c_wchar_p, ctypes.c_void_p]
+    user32.UnregisterClassW.restype = ctypes.c_bool
+    user32.DefWindowProcW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t]
+    user32.DefWindowProcW.restype = ctypes.c_ssize_t
+    user32.PostMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t]
+    user32.PostMessageW.restype = ctypes.c_bool
+    user32.PostQuitMessage.argtypes = [ctypes.c_int]
+    user32.PostQuitMessage.restype = None
+    user32.GetMessageW.argtypes = [ctypes.POINTER(_MSG), ctypes.c_void_p, ctypes.c_uint, ctypes.c_uint]
+    user32.GetMessageW.restype = ctypes.c_int
+    user32.TranslateMessage.argtypes = [ctypes.POINTER(_MSG)]
+    user32.TranslateMessage.restype = ctypes.c_bool
+    user32.DispatchMessageW.argtypes = [ctypes.POINTER(_MSG)]
+    user32.DispatchMessageW.restype = ctypes.c_ssize_t
+    user32.CreatePopupMenu.argtypes = []
+    user32.CreatePopupMenu.restype = ctypes.c_void_p
+    user32.AppendMenuW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_wchar_p]
+    user32.AppendMenuW.restype = ctypes.c_bool
+    user32.SetMenuDefaultItem.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_uint]
+    user32.SetMenuDefaultItem.restype = ctypes.c_bool
+    user32.TrackPopupMenu.argtypes = [
+        ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_int,
+        ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p,
+    ]
+    user32.TrackPopupMenu.restype = ctypes.c_int
+    user32.DestroyMenu.argtypes = [ctypes.c_void_p]
+    user32.DestroyMenu.restype = ctypes.c_bool
+    user32.GetCursorPos.argtypes = [ctypes.POINTER(_POINT)]
+    user32.GetCursorPos.restype = ctypes.c_bool
+    user32.RegisterWindowMessageW.argtypes = [ctypes.c_wchar_p]
+    user32.RegisterWindowMessageW.restype = ctypes.c_uint
+
 
 def base_dir():
     if getattr(sys, "frozen", False):
@@ -99,36 +233,46 @@ def base_dir():
     return os.path.dirname(os.path.abspath(__file__))
 
 
-def aplicar_icono_ventana(root):
-    """Aplica el icono Patapon (.ico) a la ventana y barra de tareas en Windows."""
-    if not WIN:
-        return False
+def ruta_icono_patapon():
+    """Devuelve la ruta existente de patapon_icon.ico o None."""
     candidatas = [
         os.path.join(getattr(sys, "_MEIPASS", ""), "patapon_icon.ico") if getattr(sys, "_MEIPASS", None) else "",
         os.path.join(base_dir(), "patapon_icon.ico"),
     ]
     for ico in candidatas:
         if ico and os.path.isfile(ico):
-            try:
-                root.iconbitmap(ico)
-                return True
-            except Exception:
-                pass
+            return ico
+    return None
+
+
+def aplicar_icono_ventana(root):
+    """Aplica el icono Patapon (.ico) a la ventana y barra de tareas en Windows."""
+    if not WIN:
+        return False
+    ico = ruta_icono_patapon()
+    if ico:
+        try:
+            root.iconbitmap(ico)
+            return True
+        except Exception:
+            pass
     return False
 
 
 _ppsspp_cache = [None, "", 0.0]
+_ppsspp_cache_lock = threading.Lock()
 
 
 def buscar_ppsspp_info():
     """Devuelve (hwnd, titulo, minimizada) de PPSSPP o (None, '', False)."""
     if not WIN:
         return None, "", False
-    hwnd_c, tit_c, t_c = _ppsspp_cache
     ahora = time.monotonic()
-    if hwnd_c and user32.IsWindow(hwnd_c) and user32.IsWindowVisible(hwnd_c):
-        if ahora - t_c < 2.5:
-            return hwnd_c, tit_c, bool(user32.IsIconic(hwnd_c))
+    with _ppsspp_cache_lock:
+        hwnd_c, tit_c, t_c = _ppsspp_cache
+        if hwnd_c and user32.IsWindow(hwnd_c) and user32.IsWindowVisible(hwnd_c):
+            if ahora - t_c < 2.5:
+                return hwnd_c, tit_c, bool(user32.IsIconic(hwnd_c))
     encontrados = []
     PROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
 
@@ -145,12 +289,13 @@ def buscar_ppsspp_info():
         return True
 
     user32.EnumWindows(PROC(cb), 0)
-    encontrados.sort(reverse=True)
-    if not encontrados:
-        _ppsspp_cache[:] = [None, "", ahora]
-        return None, "", False
-    _, hwnd, titulo = encontrados[0]
-    _ppsspp_cache[:] = [hwnd, titulo, ahora]
+    encontrados.sort(key=lambda x: (bool(x[0]), int(x[1] or 0)), reverse=True)
+    with _ppsspp_cache_lock:
+        if not encontrados:
+            _ppsspp_cache[:] = [None, "", ahora]
+            return None, "", False
+        _, hwnd, titulo = encontrados[0]
+        _ppsspp_cache[:] = [hwnd, titulo, ahora]
     return hwnd, titulo, bool(user32.IsIconic(hwnd))
 
 
@@ -224,8 +369,13 @@ def esperar_hasta(objetivo, stop_ev=None):
         else:
             # Spin-wait ultimos ~200us para precision de compas
             pass
-    if (stop_ev is None or not stop_ev.is_set()) and (time.perf_counter() - objetivo > 0.0018 and _margen[0] < 0.012):
-        _margen[0] = min(0.012, round(_margen[0] * 1.5, 5))
+    t_fin = time.perf_counter()
+    if stop_ev is None or not stop_ev.is_set():
+        retraso = t_fin - objetivo
+        if retraso > 0.0018 and _margen[0] < 0.012:
+            _margen[0] = min(0.012, round(_margen[0] * 1.5, 5))
+        elif retraso < 0.0004 and _margen[0] > 0.0025:
+            _margen[0] = max(0.0025, round(_margen[0] * 0.995, 5))
 
 def sanear_bpm(valor, defecto=120.0):
     try:
@@ -283,6 +433,153 @@ def parsear_secuencia(texto):
     if not res:
         raise ValueError("La secuencia está vacía")
     return res
+
+
+def perfiles_por_defecto():
+    """Devuelve los presets iniciales recomendados por clase o unidad de Patapon 3."""
+    return {
+        "Yarida · Ataque (2x)": {
+            "cmds": ["ataque", "(ninguno)", "(ninguno)"],
+            "velocidad": 2.0,
+            "bpm": 120.0,
+            "fase": 0.0,
+            "ncmd": 2,
+            "accion_habilidad": "pausar",
+        },
+        "Taterazay · Defensa (1x)": {
+            "cmds": ["defensa", "(ninguno)", "(ninguno)"],
+            "velocidad": 1.0,
+            "bpm": 120.0,
+            "fase": 0.0,
+            "ncmd": 2,
+            "accion_habilidad": "pausar",
+        },
+        "Yumiyacha · Ataque + Def (2x)": {
+            "cmds": ["ataque", "defensa", "(ninguno)"],
+            "velocidad": 2.0,
+            "bpm": 120.0,
+            "fase": 0.0,
+            "ncmd": 2,
+            "accion_habilidad": "siguiente",
+        },
+        "Pingrek / Mago · Carga (2x)": {
+            "cmds": ["carga", "(ninguno)", "(ninguno)"],
+            "velocidad": 2.0,
+            "bpm": 120.0,
+            "fase": 0.0,
+            "ncmd": 2,
+            "accion_habilidad": "pausar",
+        },
+        "Tondenga · Turbo (4x)": {
+            "cmds": ["ataque", "(ninguno)", "(ninguno)"],
+            "velocidad": 4.0,
+            "bpm": 120.0,
+            "fase": 0.0,
+            "ncmd": 2,
+            "accion_habilidad": "pausar",
+        },
+        "Piekron · Marcha (2x)": {
+            "cmds": ["marcha", "(ninguno)", "(ninguno)"],
+            "velocidad": 2.0,
+            "bpm": 120.0,
+            "fase": 0.0,
+            "ncmd": 2,
+            "accion_habilidad": "pausar",
+        },
+    }
+
+
+def sanear_cmds_perfil(cmds):
+    """Normaliza una secuencia de hasta 3 ranuras para perfiles."""
+    if isinstance(cmds, str):
+        lista = [x.strip().lower() for x in cmds.split(",") if x.strip()]
+    elif isinstance(cmds, (list, tuple)):
+        lista = [str(x).strip().lower() for x in cmds]
+    else:
+        lista = []
+    out = []
+    for i in range(3):
+        val = lista[i] if i < len(lista) else "(ninguno)"
+        if i == 0:
+            out.append(val if val in COMANDOS else "ataque")
+        else:
+            out.append(val if val in COMANDOS else "(ninguno)")
+    return out
+
+
+def sanear_perfil(raw):
+    """Sanitiza un diccionario de perfil de clase o unidad."""
+    datos = raw if isinstance(raw, dict) else {}
+    try:
+        ncmd_v = max(1, min(3, int(float(datos.get("ncmd", 2) or 2))))
+    except (TypeError, ValueError):
+        ncmd_v = 2
+    acc = str(datos.get("accion_habilidad", "pausar") or "pausar").strip().lower()
+    if acc not in ("pausar", "siguiente", "detener", "avisar"):
+        acc = "pausar"
+    return {
+        "cmds": sanear_cmds_perfil(datos.get("cmds")),
+        "bpm": sanear_bpm(datos.get("bpm", 120.0)),
+        "velocidad": sanear_velocidad(datos.get("velocidad", 1.0)),
+        "fase": float(sanear_fase(datos.get("fase", 0.0))),
+        "ncmd": ncmd_v,
+        "accion_habilidad": acc,
+    }
+
+
+def cargar_perfiles_desde_config(cfg):
+    """Carga y sanea los perfiles desde autofarm_config.json (sembrando base si faltan)."""
+    raw_map = cfg.get("perfiles") if isinstance(cfg, dict) else None
+    perfiles = {}
+    if isinstance(raw_map, dict):
+        for nombre, val in raw_map.items():
+            nom = str(nombre or "").strip()[:48]
+            if nom and isinstance(val, dict):
+                perfiles[nom] = sanear_perfil(val)
+    if not perfiles:
+        perfiles = perfiles_por_defecto()
+    activo = str(cfg.get("perfil_activo", "") if isinstance(cfg, dict) else "").strip()
+    if activo not in perfiles:
+        activo = next(iter(perfiles))
+    return perfiles, activo
+
+
+def guardar_perfil_en_diccionario(perfiles, nombre, raw_datos):
+    """Guarda o actualiza un perfil sanitizado en el diccionario y devuelve su nombre."""
+    nom = str(nombre or "").strip()[:48]
+    if not nom:
+        raise ValueError("Escribe un nombre para el perfil antes de guardarlo.")
+    perfiles[nom] = sanear_perfil(raw_datos)
+    return nom
+
+
+def eliminar_perfil_de_diccionario(perfiles, nombre):
+    """Elimina un perfil si existe y queda al menos uno. Devuelve (ok, nuevo_activo_o_error)."""
+    nom = str(nombre or "").strip()
+    if nom not in perfiles:
+        return False, "El perfil indicado no existe en la lista guardada."
+    if len(perfiles) <= 1:
+        return False, "Debe permanecer al menos un perfil guardado."
+    del perfiles[nom]
+    return True, next(iter(perfiles))
+
+
+def restaurar_perfiles_base(perfiles):
+    """Añade los presets base que falten sin sobrescribir perfiles personalizados."""
+    agregados = 0
+    for nom, datos in perfiles_por_defecto().items():
+        if nom not in perfiles:
+            perfiles[nom] = sanear_perfil(datos)
+            agregados += 1
+    return agregados
+
+
+def resumen_perfil_texto(perfil):
+    """Genera un resumen corto legible para mostrar debajo del selector de perfiles."""
+    p = sanear_perfil(perfil)
+    cmds = [c.capitalize() for c in p["cmds"] if c in COMANDOS]
+    cmd_txt = " + ".join(cmds) if cmds else "Ataque"
+    return f"{cmd_txt} · {p['velocidad']:g}x · {p['bpm']:.3f} BPM · fase {p['fase']:+.0f} ms"
 
 
 def construir_muestra_deriva(cmd, audio_err_ms=None, jitter_ms=0.0, correccion_ms=0.0, fever_prob=None):
@@ -344,6 +641,756 @@ def tocar_tono_fever(tipo="perdido"):
     threading.Thread(target=_sonar, daemon=True).start()
 
 
+def construir_notificacion_habilidad(
+    fuente="manual",
+    confianza=1.0,
+    prev_cmd="ataque",
+    accion="pausar",
+    nuevo_cmd=None,
+    cmds_ventana=0,
+    delta_prog=0.0,
+    crono_s=0.0,
+    habilidades_subidas=1,
+):
+    """Construye (titulo, mensaje) para la notificación nativa de Windows respetando límites Win32."""
+    cmd_up = (str(prev_cmd or "habilidad")).upper()
+    sim_tag = " [Prueba]" if fuente == "prueba" else ""
+    titulo = f"¡Subida de habilidad! ({cmd_up}){sim_tag}"[:63]
+
+    if accion == "siguiente":
+        if nuevo_cmd:
+            acc_txt = f"Cambiando a {str(nuevo_cmd).upper()} (sin cortar Fever)"
+        else:
+            acc_txt = "Cola completada · Auto-farm en pausa"
+    elif accion == "detener":
+        acc_txt = "Auto-farm detenido automáticamente"
+    elif accion == "avisar":
+        acc_txt = "Aviso emitido · El auto-farm continúa"
+    else:
+        acc_txt = "Auto-farm en pausa para revisar en PPSSPP"
+
+    crono_txt = formatear_cronometro(crono_s)
+    if fuente == "manual":
+        origen_txt = "Manual"
+    else:
+        pct_c = max(0, min(100, int(round(float(confianza) * 100))))
+        origen_txt = f"Conf. {pct_c}%"
+    delta_v = max(0.0, float(delta_prog or 0.0))
+    cmds_v = max(0, int(cmds_ventana or 0))
+    n_sub = max(1, int(habilidades_subidas or 1))
+    mensaje = f"{acc_txt}\n{origen_txt} · +{delta_v:.1f}% CS · {cmds_v} cmd · {crono_txt} (#{n_sub})"
+    return titulo, mensaje[:255]
+
+
+def construir_script_toast_ps(titulo, mensaje, app_id=r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe"):
+    """Genera el script PowerShell WinRT Toast y su comando codificado en UTF-16LE Base64."""
+    t_esc = _xml_escape(str(titulo))
+    m_esc = _xml_escape(str(mensaje)).replace("\n", "&#10;")
+    app_esc = str(app_id).replace("'", "''")
+    ps = (
+        "$ErrorActionPreference = 'Stop';\n"
+        "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null;\n"
+        "[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] > $null;\n"
+        "$xmlStr = @\"\n"
+        "<toast duration=\"long\">\n"
+        "  <visual>\n"
+        "    <binding template=\"ToastGeneric\">\n"
+        f"      <text>{t_esc}</text>\n"
+        f"      <text>{m_esc}</text>\n"
+        "    </binding>\n"
+        "  </visual>\n"
+        "</toast>\n"
+        "\"@;\n"
+        "$doc = New-Object Windows.Data.Xml.Dom.XmlDocument;\n"
+        "$doc.LoadXml($xmlStr);\n"
+        "$toast = [Windows.UI.Notifications.ToastNotification]::new($doc);\n"
+        f"$notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{app_esc}');\n"
+        "$notifier.Show($toast);\n"
+    )
+    encoded = base64.b64encode(ps.encode("utf-16-le")).decode("ascii")
+    return ps, encoded
+
+
+class NotificadorWindows:
+    """Despacha notificaciones nativas en Windows sin bloquear el hilo de ritmo.
+
+    Usa Shell_NotifyIconW (banner nativo de Windows 10/11 con icono Patapon y entrada en
+    el Centro de Notificaciones) y cae automáticamente a PowerShell WinRT Toast si falla.
+    """
+
+    UID_TRAY = 1001
+    NIM_ADD = 0x00000000
+    NIM_MODIFY = 0x00000001
+    NIM_DELETE = 0x00000002
+    NIM_SETVERSION = 0x00000004
+    NOTIFYICON_VERSION_4 = 4
+    NIF_ICON = 0x00000002
+    NIF_TIP = 0x00000004
+    NIF_INFO = 0x00000010
+    NIF_SHOWTIP = 0x00000080
+    NIIF_INFO = 0x00000001
+    NIIF_USER = 0x00000004
+    NIIF_LARGE_ICON = 0x00000020
+    FLASHW_TRAY = 0x00000002
+    FLASHW_TIMERNOFG = 0x0000000C
+    CREATE_NO_WINDOW = 0x08000000
+
+    def __init__(self, hwnd_fn=None, log_fn=None, bandeja=None):
+        self.hwnd_fn = hwnd_fn
+        self.log_fn = log_fn
+        self.bandeja = bandeja
+        self._lock = threading.Lock()
+        self._tray_lock = threading.Lock()
+        self._q = queue.Queue()
+        self._hilo = None
+        self._cerrado = False
+        self._tray_registrado = False
+        self._tray_hwnd = None
+        self._hwnd_propio = None
+        self._hicon = None
+        self.enviadas = 0
+        self.ultimo_envio = None
+
+    def _asegurar_hilo(self):
+        with self._lock:
+            if self._cerrado:
+                return False
+            if self._hilo is None or not self._hilo.is_alive():
+                self._hilo = threading.Thread(target=self._worker, daemon=True)
+                self._hilo.start()
+            return True
+
+    def enviar(self, titulo, mensaje, flash=True):
+        """Encola una notificación de Windows sin bloquear al llamador."""
+        if self._cerrado:
+            return False
+        titulo_s = str(titulo)[:63]
+        mensaje_s = str(mensaje)[:255]
+        self.enviadas += 1
+        self.ultimo_envio = (titulo_s, mensaje_s)
+        if not WIN:
+            return False
+        if not self._asegurar_hilo():
+            return False
+        self._q.put((titulo_s, mensaje_s, bool(flash)))
+        return True
+
+    def _worker(self):
+        while True:
+            item = self._q.get()
+            if item is None:
+                break
+            titulo, mensaje, flash = item
+            try:
+                self._despachar(titulo, mensaje, flash=flash)
+            except Exception as e:
+                if self.log_fn:
+                    try:
+                        self.log_fn(f"! Aviso Windows no disponible: {e}")
+                    except Exception:
+                        pass
+
+    def _cargar_icono(self):
+        if not WIN:
+            return None
+        if self._hicon:
+            return self._hicon
+        ico = ruta_icono_patapon()
+        if ico:
+            try:
+                h = user32.LoadImageW(None, ico, 1, 0, 0, 0x0010 | 0x0040)
+                if h:
+                    self._hicon = h
+            except Exception:
+                self._hicon = None
+        return self._hicon
+
+    def _obtener_hwnd(self):
+        if not WIN:
+            return None
+        if self.hwnd_fn is not None:
+            try:
+                hw = self.hwnd_fn()
+                if hw and user32.IsWindow(hw):
+                    return hw
+            except Exception:
+                pass
+        if self._hwnd_propio and user32.IsWindow(self._hwnd_propio):
+            return self._hwnd_propio
+        try:
+            hw = user32.CreateWindowExW(
+                0, "STATIC", "AutoFarmPatapon3Notify", 0,
+                0, 0, 0, 0, None, None, None, None
+            )
+            if hw:
+                self._hwnd_propio = hw
+                return hw
+        except Exception:
+            pass
+        return None
+
+    def _construir_nid(self, hwnd):
+        nid = _NOTIFYICONDATAW()
+        nid.cbSize = ctypes.sizeof(_NOTIFYICONDATAW)
+        nid.hWnd = hwnd
+        nid.uID = self.UID_TRAY
+        nid.szTip = "Auto-farm Patapon 3 DXD"[:127]
+        return nid
+
+    def retirar_icono_bandeja(self):
+        """Retira el icono temporal de notificación si estaba registrado para evitar duplicados."""
+        if not WIN:
+            return
+        with self._tray_lock:
+            if self._tray_registrado and self._tray_hwnd:
+                try:
+                    nid_del = self._construir_nid(self._tray_hwnd)
+                    shell32.Shell_NotifyIconW(self.NIM_DELETE, ctypes.byref(nid_del))
+                except Exception:
+                    pass
+                self._tray_registrado = False
+                self._tray_hwnd = None
+
+    def _mostrar_shell_notify(self, titulo, mensaje):
+        if not WIN:
+            return False
+        bandeja = self.bandeja
+        if bandeja is not None and bandeja.visible:
+            if bandeja.mostrar_notificacion(titulo, mensaje):
+                return True
+        with self._tray_lock:
+            hwnd = self._obtener_hwnd()
+            if not hwnd:
+                return False
+            hicon = self._cargar_icono()
+            flags_base = self.NIF_TIP | self.NIF_SHOWTIP | (self.NIF_ICON if hicon else 0)
+
+            if not self._tray_registrado or self._tray_hwnd != hwnd:
+                if self._tray_registrado and self._tray_hwnd and self._tray_hwnd != hwnd:
+                    try:
+                        nid_old = self._construir_nid(self._tray_hwnd)
+                        shell32.Shell_NotifyIconW(self.NIM_DELETE, ctypes.byref(nid_old))
+                    except Exception:
+                        pass
+                    self._tray_registrado = False
+
+                nid_add = self._construir_nid(hwnd)
+                nid_add.uFlags = flags_base
+                if hicon:
+                    nid_add.hIcon = hicon
+                if not shell32.Shell_NotifyIconW(self.NIM_ADD, ctypes.byref(nid_add)):
+                    return False
+                nid_add.uTimeoutOrVersion = self.NOTIFYICON_VERSION_4
+                shell32.Shell_NotifyIconW(self.NIM_SETVERSION, ctypes.byref(nid_add))
+                self._tray_registrado = True
+                self._tray_hwnd = hwnd
+
+            nid_mod = self._construir_nid(hwnd)
+            nid_mod.uFlags = flags_base | self.NIF_INFO
+            if hicon:
+                nid_mod.hIcon = hicon
+                nid_mod.hBalloonIcon = hicon
+                nid_mod.dwInfoFlags = self.NIIF_USER | self.NIIF_LARGE_ICON
+            else:
+                nid_mod.dwInfoFlags = self.NIIF_INFO
+            nid_mod.uTimeoutOrVersion = 10000
+            nid_mod.szInfoTitle = titulo[:63]
+            nid_mod.szInfo = mensaje[:255]
+
+            if shell32.Shell_NotifyIconW(self.NIM_MODIFY, ctypes.byref(nid_mod)):
+                return True
+
+            # Reintento si Explorer reinició la bandeja del sistema
+            self._tray_registrado = False
+            nid_re = self._construir_nid(hwnd)
+            nid_re.uFlags = flags_base
+            if hicon:
+                nid_re.hIcon = hicon
+            if shell32.Shell_NotifyIconW(self.NIM_ADD, ctypes.byref(nid_re)):
+                nid_re.uTimeoutOrVersion = self.NOTIFYICON_VERSION_4
+                shell32.Shell_NotifyIconW(self.NIM_SETVERSION, ctypes.byref(nid_re))
+                self._tray_registrado = True
+                self._tray_hwnd = hwnd
+                return bool(shell32.Shell_NotifyIconW(self.NIM_MODIFY, ctypes.byref(nid_mod)))
+            return False
+
+    def _mostrar_toast_powershell(self, titulo, mensaje):
+        if not WIN:
+            return False
+        try:
+            _, encoded = construir_script_toast_ps(titulo, mensaje)
+            res = subprocess.run(
+                ["powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", encoded],
+                capture_output=True,
+                timeout=8,
+                creationflags=self.CREATE_NO_WINDOW,
+            )
+            return res.returncode == 0
+        except Exception:
+            return False
+
+    def _destellar_barra_tareas(self):
+        if not WIN or self.hwnd_fn is None:
+            return
+        bandeja = self.bandeja
+        if bandeja is not None and bandeja.visible:
+            return
+        try:
+            hwnd = self.hwnd_fn()
+            if not hwnd or not user32.IsWindow(hwnd):
+                return
+            if user32.GetForegroundWindow() == hwnd:
+                return
+            fwi = _FLASHWINFO()
+            fwi.cbSize = ctypes.sizeof(_FLASHWINFO)
+            fwi.hwnd = hwnd
+            fwi.dwFlags = self.FLASHW_TRAY | self.FLASHW_TIMERNOFG
+            fwi.uCount = 3
+            fwi.dwTimeout = 0
+            user32.FlashWindowEx(ctypes.byref(fwi))
+        except Exception:
+            pass
+
+    def _despachar(self, titulo, mensaje, flash=True):
+        ok = self._mostrar_shell_notify(titulo, mensaje)
+        if not ok:
+            ok = self._mostrar_toast_powershell(titulo, mensaje)
+        if flash:
+            self._destellar_barra_tareas()
+        return ok
+
+    def cerrar(self):
+        with self._lock:
+            if self._cerrado:
+                return
+            self._cerrado = True
+            hilo = self._hilo
+        if hilo is not None and hilo.is_alive():
+            try:
+                self._q.put(None)
+                hilo.join(timeout=1.2)
+            except Exception:
+                pass
+        if WIN:
+            self.retirar_icono_bandeja()
+            if self._hicon:
+                try:
+                    user32.DestroyIcon(self._hicon)
+                except Exception:
+                    pass
+                self._hicon = None
+            if self._hwnd_propio:
+                try:
+                    user32.DestroyWindow(self._hwnd_propio)
+                except Exception:
+                    pass
+                self._hwnd_propio = None
+
+
+TRAY_CMD_RESTAURAR = 101
+TRAY_CMD_INICIAR = 102
+TRAY_CMD_PAUSAR = 103
+TRAY_CMD_DETENER = 104
+TRAY_CMD_SALIR = 105
+
+
+def construir_tooltip_bandeja(estado="en espera", crono_txt="00:00:00", habilidades=0):
+    """Construye un tooltip compacto para el icono de bandeja (máx. 127 caracteres)."""
+    est_s = str(estado or "en espera").strip() or "en espera"
+    crono_s = str(crono_txt or "00:00:00").strip() or "00:00:00"
+    try:
+        hab_n = max(0, int(habilidades or 0))
+    except (TypeError, ValueError):
+        hab_n = 0
+    if hab_n > 0:
+        txt = f"Auto-farm Patapon 3 · {est_s} · {crono_s} · +{hab_n} hab."
+    else:
+        txt = f"Auto-farm Patapon 3 · {est_s} · {crono_s}"
+    return txt[:127]
+
+
+def construir_items_menu_bandeja(activo=False, pausado=False):
+    """Devuelve los elementos del menú contextual de bandeja según el estado actual."""
+    items = [
+        (TRAY_CMD_RESTAURAR, "Mostrar ventana"),
+        (0, None),
+    ]
+    if activo:
+        items.append((TRAY_CMD_PAUSAR, "Reanudar" if pausado else "Pausar"))
+        items.append((TRAY_CMD_DETENER, "Detener auto-farm"))
+    else:
+        items.append((TRAY_CMD_INICIAR, "Empezar ya"))
+    items.extend([
+        (0, None),
+        (TRAY_CMD_SALIR, "Salir"),
+    ])
+    return items
+
+
+class BandejaWindows:
+    """Gestiona el icono y menú contextual en la bandeja del sistema de Windows."""
+
+    UID_TRAY = NotificadorWindows.UID_TRAY
+    NIM_ADD = NotificadorWindows.NIM_ADD
+    NIM_MODIFY = NotificadorWindows.NIM_MODIFY
+    NIM_DELETE = NotificadorWindows.NIM_DELETE
+    NIM_SETVERSION = NotificadorWindows.NIM_SETVERSION
+    NOTIFYICON_VERSION_4 = NotificadorWindows.NOTIFYICON_VERSION_4
+    NIF_MESSAGE = 0x00000001
+    NIF_ICON = NotificadorWindows.NIF_ICON
+    NIF_TIP = NotificadorWindows.NIF_TIP
+    NIF_INFO = NotificadorWindows.NIF_INFO
+    NIF_SHOWTIP = NotificadorWindows.NIF_SHOWTIP
+    NIIF_INFO = NotificadorWindows.NIIF_INFO
+    NIIF_USER = NotificadorWindows.NIIF_USER
+    NIIF_LARGE_ICON = NotificadorWindows.NIIF_LARGE_ICON
+
+    WM_DESTROY = 0x0002
+    WM_CLOSE = 0x0010
+    WM_CONTEXTMENU = 0x007B
+    WM_LBUTTONUP = 0x0202
+    WM_LBUTTONDBLCLK = 0x0203
+    WM_RBUTTONUP = 0x0205
+    NIN_SELECT = 0x0400
+    NIN_KEYSELECT = 0x0401
+    NIN_BALLOONUSERCLICK = 0x0405
+    WM_TRAY = 0x8001
+    WM_APP_SYNC = 0x8002
+    WM_APP_NOTIFY = 0x8003
+
+    MF_STRING = 0x0000
+    MF_SEPARATOR = 0x0800
+    TPM_LEFTALIGN = 0x0000
+    TPM_RIGHTBUTTON = 0x0002
+    TPM_RETURNCMD = 0x0100
+    TPM_NONOTIFY = 0x0080
+
+    def __init__(self, al_accion=None, log_fn=None):
+        self.al_accion = al_accion
+        self.log_fn = log_fn
+        self._lock = threading.Lock()
+        self._listo = threading.Event()
+        self._notif_q = queue.Queue()
+        self._hilo = None
+        self._hwnd = None
+        self._hicon = None
+        self._clase_atom = None
+        self._clase_nombre = None
+        self._hinst = None
+        self._wndproc_ref = None
+        self._msg_taskbar = 0
+        self._cerrado = False
+        self._visible = False
+        self._icono_activo = False
+        self._activo = False
+        self._pausado = False
+        self._tooltip = construir_tooltip_bandeja()
+        self._ultimo_menu_ts = 0.0
+
+    @property
+    def visible(self):
+        return self._visible
+
+    def _emitir_accion(self, token):
+        if self.al_accion is None:
+            return
+        try:
+            self.al_accion(token)
+        except Exception:
+            pass
+
+    def _cargar_icono(self):
+        if not WIN:
+            return None
+        if self._hicon:
+            return self._hicon
+        ico = ruta_icono_patapon()
+        if ico:
+            try:
+                h = user32.LoadImageW(None, ico, 1, 0, 0, 0x0010 | 0x0040)
+                if h:
+                    self._hicon = h
+            except Exception:
+                self._hicon = None
+        return self._hicon
+
+    def _construir_nid(self, hwnd):
+        nid = _NOTIFYICONDATAW()
+        nid.cbSize = ctypes.sizeof(_NOTIFYICONDATAW)
+        nid.hWnd = hwnd
+        nid.uID = self.UID_TRAY
+        nid.uCallbackMessage = self.WM_TRAY
+        nid.szTip = self._tooltip[:127]
+        return nid
+
+    def _eliminar_icono(self):
+        if not WIN or not self._icono_activo or not self._hwnd:
+            self._icono_activo = False
+            return
+        try:
+            nid = self._construir_nid(self._hwnd)
+            shell32.Shell_NotifyIconW(self.NIM_DELETE, ctypes.byref(nid))
+        except Exception:
+            pass
+        self._icono_activo = False
+
+    def _sincronizar_icono(self):
+        if not WIN or not self._hwnd:
+            return False
+        if not self._visible:
+            self._eliminar_icono()
+            return True
+        hicon = self._cargar_icono()
+        flags = self.NIF_MESSAGE | self.NIF_TIP | self.NIF_SHOWTIP | (self.NIF_ICON if hicon else 0)
+        nid = self._construir_nid(self._hwnd)
+        nid.uFlags = flags
+        if hicon:
+            nid.hIcon = hicon
+        if not self._icono_activo:
+            if not shell32.Shell_NotifyIconW(self.NIM_ADD, ctypes.byref(nid)):
+                return False
+            nid.uTimeoutOrVersion = self.NOTIFYICON_VERSION_4
+            shell32.Shell_NotifyIconW(self.NIM_SETVERSION, ctypes.byref(nid))
+            self._icono_activo = True
+            return True
+        if shell32.Shell_NotifyIconW(self.NIM_MODIFY, ctypes.byref(nid)):
+            return True
+        self._icono_activo = False
+        if shell32.Shell_NotifyIconW(self.NIM_ADD, ctypes.byref(nid)):
+            nid.uTimeoutOrVersion = self.NOTIFYICON_VERSION_4
+            shell32.Shell_NotifyIconW(self.NIM_SETVERSION, ctypes.byref(nid))
+            self._icono_activo = True
+            return True
+        return False
+
+    def _despachar_notificaciones_pendientes(self):
+        if not WIN or not self._hwnd or not self._visible:
+            while not self._notif_q.empty():
+                try:
+                    self._notif_q.get_nowait()
+                except queue.Empty:
+                    break
+            return
+        if not self._icono_activo and not self._sincronizar_icono():
+            return
+        hicon = self._cargar_icono()
+        flags_base = self.NIF_MESSAGE | self.NIF_TIP | self.NIF_SHOWTIP | (self.NIF_ICON if hicon else 0)
+        while True:
+            try:
+                titulo, mensaje = self._notif_q.get_nowait()
+            except queue.Empty:
+                break
+            nid = self._construir_nid(self._hwnd)
+            nid.uFlags = flags_base | self.NIF_INFO
+            if hicon:
+                nid.hIcon = hicon
+                nid.hBalloonIcon = hicon
+                nid.dwInfoFlags = self.NIIF_USER | self.NIIF_LARGE_ICON
+            else:
+                nid.dwInfoFlags = self.NIIF_INFO
+            nid.uTimeoutOrVersion = 10000
+            nid.szInfoTitle = titulo[:63]
+            nid.szInfo = mensaje[:255]
+            if not shell32.Shell_NotifyIconW(self.NIM_MODIFY, ctypes.byref(nid)):
+                self._icono_activo = False
+                if self._sincronizar_icono():
+                    shell32.Shell_NotifyIconW(self.NIM_MODIFY, ctypes.byref(nid))
+
+    def _mostrar_menu_contextual(self, hwnd):
+        if not WIN:
+            return
+        pt = _POINT()
+        if not user32.GetCursorPos(ctypes.byref(pt)):
+            return
+        hmenu = user32.CreatePopupMenu()
+        if not hmenu:
+            return
+        try:
+            for cmd_id, etiqueta in construir_items_menu_bandeja(self._activo, self._pausado):
+                if cmd_id == 0 or etiqueta is None:
+                    user32.AppendMenuW(hmenu, self.MF_SEPARATOR, 0, None)
+                else:
+                    user32.AppendMenuW(hmenu, self.MF_STRING, cmd_id, str(etiqueta))
+            user32.SetMenuDefaultItem(hmenu, TRAY_CMD_RESTAURAR, 0)
+            user32.SetForegroundWindow(hwnd)
+            flags = self.TPM_LEFTALIGN | self.TPM_RIGHTBUTTON | self.TPM_RETURNCMD | self.TPM_NONOTIFY
+            sel = int(user32.TrackPopupMenu(hmenu, flags, pt.x, pt.y, 0, hwnd, None) or 0)
+            user32.PostMessageW(hwnd, 0, 0, 0)
+            mapa = {
+                TRAY_CMD_RESTAURAR: "tray_restaurar",
+                TRAY_CMD_INICIAR: "tray_ya",
+                TRAY_CMD_PAUSAR: "tray_pausa",
+                TRAY_CMD_DETENER: "tray_detener",
+                TRAY_CMD_SALIR: "tray_salir",
+            }
+            if sel in mapa:
+                self._emitir_accion(mapa[sel])
+        finally:
+            user32.DestroyMenu(hmenu)
+
+    def _bucle_mensajes(self):
+        clase = f"AutoFarmPatapon3Tray_{id(self)}"
+        hinst = kernel32.GetModuleHandleW(None)
+        self._clase_nombre = clase
+        self._hinst = hinst
+        self._msg_taskbar = user32.RegisterWindowMessageW("TaskbarCreated")
+
+        def wndproc(hwnd, msg, wParam, lParam):
+            if msg == self.WM_TRAY:
+                ev = lParam & 0xFFFF
+                if ev in (
+                    self.WM_LBUTTONUP,
+                    self.WM_LBUTTONDBLCLK,
+                    self.NIN_SELECT,
+                    self.NIN_KEYSELECT,
+                    self.NIN_BALLOONUSERCLICK,
+                ):
+                    self._emitir_accion("tray_restaurar")
+                    return 0
+                if ev in (self.WM_RBUTTONUP, self.WM_CONTEXTMENU):
+                    ahora = time.monotonic()
+                    if ahora - self._ultimo_menu_ts >= 0.2:
+                        self._mostrar_menu_contextual(hwnd)
+                        self._ultimo_menu_ts = time.monotonic()
+                    return 0
+                return 0
+            if msg == self.WM_APP_SYNC:
+                self._sincronizar_icono()
+                return 0
+            if msg == self.WM_APP_NOTIFY:
+                self._despachar_notificaciones_pendientes()
+                return 0
+            if self._msg_taskbar and msg == self._msg_taskbar:
+                if self._visible:
+                    self._icono_activo = False
+                    self._sincronizar_icono()
+                return 0
+            if msg == self.WM_CLOSE:
+                self._eliminar_icono()
+                user32.DestroyWindow(hwnd)
+                return 0
+            if msg == self.WM_DESTROY:
+                self._eliminar_icono()
+                user32.PostQuitMessage(0)
+                return 0
+            return user32.DefWindowProcW(hwnd, msg, wParam, lParam)
+
+        self._wndproc_ref = _WNDPROC(wndproc)
+        wc = _WNDCLASSEXW()
+        wc.cbSize = ctypes.sizeof(_WNDCLASSEXW)
+        wc.lpfnWndProc = self._wndproc_ref
+        wc.hInstance = hinst
+        wc.lpszClassName = clase
+        atom = user32.RegisterClassExW(ctypes.byref(wc))
+        self._clase_atom = atom
+        hwnd = None
+        if atom:
+            hwnd = user32.CreateWindowExW(
+                0, clase, "AutoFarmPatapon3Tray", 0x80000000,
+                0, 0, 0, 0, None, None, hinst, None
+            )
+        self._hwnd = hwnd
+        self._listo.set()
+        if not hwnd:
+            return
+        if self._visible:
+            self._sincronizar_icono()
+        msg = _MSG()
+        while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+            user32.TranslateMessage(ctypes.byref(msg))
+            user32.DispatchMessageW(ctypes.byref(msg))
+        self._eliminar_icono()
+        self._hwnd = None
+        if self._clase_atom and self._clase_nombre:
+            try:
+                user32.UnregisterClassW(self._clase_nombre, self._hinst)
+            except Exception:
+                pass
+            self._clase_atom = None
+
+    def _asegurar_hilo(self):
+        if not WIN or self._cerrado:
+            return False
+        with self._lock:
+            if self._cerrado:
+                return False
+            if self._hilo is None or not self._hilo.is_alive():
+                self._listo.clear()
+                self._hilo = threading.Thread(target=self._bucle_mensajes, daemon=True)
+                self._hilo.start()
+        self._listo.wait(timeout=1.5)
+        return bool(self._hwnd)
+
+    def mostrar_icono(self, tooltip=None, activo=None, pausado=None):
+        if tooltip is not None:
+            self._tooltip = str(tooltip)[:127]
+        if activo is not None:
+            self._activo = bool(activo)
+        if pausado is not None:
+            self._pausado = bool(pausado)
+        if not WIN:
+            self._visible = False
+            return False
+        self._visible = True
+        if not self._asegurar_hilo():
+            self._visible = False
+            return False
+        user32.PostMessageW(self._hwnd, self.WM_APP_SYNC, 0, 0)
+        return True
+
+    def ocultar_icono(self):
+        self._visible = False
+        if WIN and self._hwnd:
+            user32.PostMessageW(self._hwnd, self.WM_APP_SYNC, 0, 0)
+
+    def actualizar_estado(self, activo=False, pausado=False, estado="en espera", crono_txt="00:00:00", habilidades=0):
+        nuevo_tip = construir_tooltip_bandeja(estado=estado, crono_txt=crono_txt, habilidades=habilidades)
+        nuevo_act = bool(activo)
+        nuevo_pau = bool(pausado)
+        cambio = (
+            nuevo_tip != self._tooltip
+            or nuevo_act != self._activo
+            or nuevo_pau != self._pausado
+        )
+        self._tooltip = nuevo_tip
+        self._activo = nuevo_act
+        self._pausado = nuevo_pau
+        if cambio and self._visible and WIN and self._hwnd:
+            user32.PostMessageW(self._hwnd, self.WM_APP_SYNC, 0, 0)
+
+    def mostrar_notificacion(self, titulo, mensaje):
+        if not WIN or not self._visible or self._cerrado or not self._hwnd:
+            return False
+        self._notif_q.put((str(titulo)[:63], str(mensaje)[:255]))
+        user32.PostMessageW(self._hwnd, self.WM_APP_NOTIFY, 0, 0)
+        return True
+
+    def cerrar(self):
+        with self._lock:
+            if self._cerrado:
+                return
+            self._cerrado = True
+            self._visible = False
+            hilo = self._hilo
+            hwnd = self._hwnd
+        if WIN and hwnd:
+            try:
+                user32.PostMessageW(hwnd, self.WM_CLOSE, 0, 0)
+            except Exception:
+                pass
+        if hilo is not None and hilo.is_alive():
+            try:
+                hilo.join(timeout=1.5)
+            except Exception:
+                pass
+        if WIN and self._hicon:
+            try:
+                user32.DestroyIcon(self._hicon)
+            except Exception:
+                pass
+            self._hicon = None
+
+
 def habilitar_dpi_windows():
     """Activa DPI Awareness en Windows 10/11 para fuentes y gráficos nítidos."""
     if not WIN:
@@ -357,7 +1404,274 @@ def habilitar_dpi_windows():
             pass
 
 
+_RE_VERSION = re.compile(r"^\s*v?(\d+(?:\.\d+)*)(.*)$", re.IGNORECASE)
+_RE_REPO = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+_RE_GIT_REMOTE = re.compile(
+    r"github\.com[:/]([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?\s*$"
+)
+
+
+def parsear_version(texto):
+    """Convierte una etiqueta de versión (ej. 'v5.4.0') en ((5, 4), es_final) o None."""
+    if not isinstance(texto, str):
+        return None
+    m = _RE_VERSION.match(texto)
+    if not m:
+        return None
+    nums = [int(p) for p in m.group(1).split(".")]
+    while len(nums) > 1 and nums[-1] == 0:
+        nums.pop()
+    sufijo = m.group(2).strip()
+    es_final = (sufijo == "" or sufijo.startswith("+"))
+    return (tuple(nums), es_final)
+
+
+def es_version_mas_nueva(actual, remota):
+    """Devuelve True si la versión remota es estrictamente superior a la actual."""
+    p_act = parsear_version(actual)
+    p_rem = parsear_version(remota)
+    if p_act is None or p_rem is None:
+        return False
+    n_act, f_act = p_act
+    n_rem, f_rem = p_rem
+    if n_rem != n_act:
+        return n_rem > n_act
+    return (not f_act) and f_rem
+
+
+def _repo_github_valido(texto):
+    if not isinstance(texto, str):
+        return None
+    limpio = texto.strip().strip("/")
+    if _RE_REPO.match(limpio):
+        return limpio
+    return None
+
+
+def extraer_repo_git_local(inicio_dir=None):
+    """Intenta leer el slug owner/repo de GitHub desde .git/config si existe localmente."""
+    raices = []
+    for base in (inicio_dir or base_dir(), os.getcwd()):
+        if not base:
+            continue
+        cur = os.path.abspath(base)
+        for _ in range(6):
+            if cur not in raices:
+                raices.append(cur)
+            padre = os.path.dirname(cur)
+            if padre == cur:
+                break
+            cur = padre
+
+    for raiz in raices:
+        git_cfg = os.path.join(raiz, ".git", "config")
+        if not os.path.isfile(git_cfg):
+            continue
+        try:
+            with open(git_cfg, encoding="utf-8", errors="ignore") as fh:
+                lineas = fh.readlines()
+        except OSError:
+            continue
+        en_origin = False
+        candidato_fallback = None
+        for linea in lineas:
+            s = linea.strip()
+            if s.startswith("["):
+                en_origin = (s.lower() == '[remote "origin"]')
+                continue
+            if "=" not in s:
+                continue
+            k, v = s.split("=", 1)
+            if k.strip().lower() != "url":
+                continue
+            m = _RE_GIT_REMOTE.search(v.strip())
+            if not m:
+                continue
+            slug = _repo_github_valido(m.group(1))
+            if not slug:
+                continue
+            if en_origin:
+                return slug
+            if candidato_fallback is None:
+                candidato_fallback = slug
+        if candidato_fallback:
+            return candidato_fallback
+    return None
+
+
+def resolver_repo_github(repo_cfg=None, inicio_dir=None):
+    """Resuelve 'owner/repo' usando env, config, .git local o valor por defecto."""
+    env_repo = _repo_github_valido(os.environ.get("AUTOFARM_GITHUB_REPO", ""))
+    if env_repo:
+        return env_repo
+    cfg_repo = _repo_github_valido(repo_cfg)
+    if cfg_repo:
+        return cfg_repo
+    local_repo = extraer_repo_git_local(inicio_dir=inicio_dir)
+    if local_repo:
+        return local_repo
+    return GITHUB_REPO_DEFAULT
+
+
+def buscar_actualizacion_github(version_actual=VERSION, repo=None, timeout=4.0, opener=None):
+    """Consulta GitHub Releases (/releases/latest) y devuelve info si hay nueva versión."""
+    repo_res = resolver_repo_github(repo)
+    api_url = f"https://api.github.com/repos/{repo_res}/releases/latest"
+    req = urllib.request.Request(
+        api_url,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "User-Agent": f"AutoFarm-Patapon3/{version_actual}",
+        },
+    )
+    abrir = opener or urllib.request.urlopen
+    try:
+        with abrir(req, timeout=timeout) as resp:
+            raw = resp.read()
+        data = json.loads(raw.decode("utf-8", errors="replace"))
+    except Exception:
+        return None
+    if not isinstance(data, dict):
+        return None
+    if data.get("draft") or data.get("prerelease"):
+        return None
+    tag = str(data.get("tag_name") or "").strip()
+    if not tag or not es_version_mas_nueva(version_actual, tag):
+        return None
+    ver_remota = tag[1:] if tag[:1].lower() == "v" else tag
+    url_fallback = f"https://github.com/{repo_res}/releases/latest"
+    html_url = str(data.get("html_url") or url_fallback).strip()
+    if not html_url.startswith(("https://", "http://")):
+        html_url = url_fallback
+    nombre = str(data.get("name") or tag).strip()
+    return {
+        "hay_nueva": True,
+        "version": ver_remota,
+        "tag": tag,
+        "actual": str(version_actual),
+        "url": html_url,
+        "nombre": nombre,
+        "repo": repo_res,
+    }
+
+
+def iniciar_comprobacion_actualizaciones(al_encontrar, version_actual=VERSION, repo=None, timeout=4.0, opener=None):
+    """Lanza la comprobación de GitHub Releases en segundo plano sin bloquear el arranque."""
+    def _tarea():
+        try:
+            info = buscar_actualizacion_github(
+                version_actual=version_actual,
+                repo=repo,
+                timeout=timeout,
+                opener=opener,
+            )
+            if info and info.get("hay_nueva") and callable(al_encontrar):
+                al_encontrar(info)
+        except Exception:
+            pass
+
+    hilo = threading.Thread(target=_tarea, name="github-update-check", daemon=True)
+    hilo.start()
+    return hilo
+
+
 # ============================================================ audio del juego -> compás real
+class EstimadorBpmEMA:
+    """Ventana deslizante con media ponderada exponencial (EMA) y filtro MAD para BPM."""
+
+    def __init__(self, ventana=10, decay=0.78, alpha_base=0.28):
+        self.ventana = max(3, int(ventana))
+        self.decay = max(0.35, min(0.95, float(decay)))
+        self.alpha_base = max(0.08, min(0.85, float(alpha_base)))
+        self.muestras = collections.deque(maxlen=self.ventana)
+        self.bpm_ema = None
+        self._dir_racha = 0
+        self._ultima_vel = 1.0
+
+    def reiniciar(self):
+        self.muestras.clear()
+        self.bpm_ema = None
+        self._dir_racha = 0
+
+    def actualizar(self, bpm_inst, conf=0.5, vel=1.0, ahora=None):
+        try:
+            b = float(bpm_inst)
+            c = float(conf)
+            v = sanear_velocidad(vel, 1.0)
+        except (TypeError, ValueError):
+            return None
+        if not math.isfinite(b) or b < 40.0 or b > 240.0:
+            return None
+        c = max(0.0, min(1.0, c if math.isfinite(c) else 0.0))
+        if c < 0.20:
+            return None
+
+        t_now = time.perf_counter() if ahora is None else float(ahora)
+        self._ultima_vel = v
+
+        aceptada = True
+        peso_atipico = 1.0
+        if len(self.muestras) >= 4:
+            vals_ord = sorted(m["bpm"] for m in self.muestras)
+            med = vals_ord[len(vals_ord) // 2]
+            desvs = sorted(abs(x - med) for x in vals_ord)
+            mad = desvs[len(desvs) // 2]
+            umbral = max(0.35, 3.0 * max(0.08, mad))
+            dif = abs(b - med)
+            if dif > umbral:
+                if c < 0.65:
+                    aceptada = False
+                    peso_atipico = 0.0
+                else:
+                    peso_atipico = max(0.25, umbral / max(dif, 1e-6))
+
+        if aceptada:
+            self.muestras.append({"t": t_now, "bpm": b, "conf": c, "peso_rob": peso_atipico})
+
+        if not self.muestras:
+            return None
+
+        n = len(self.muestras)
+        w_sum = 0.0
+        bw_sum = 0.0
+        for idx, m in enumerate(self.muestras):
+            edad = (n - 1) - idx
+            w = (self.decay ** edad) * max(0.15, m["conf"]) * m["peso_rob"]
+            w_sum += w
+            bw_sum += w * m["bpm"]
+        bpm_vent = (bw_sum / w_sum) if w_sum > 0.0 else b
+
+        if self.bpm_ema is None:
+            self.bpm_ema = round(bpm_vent, 4)
+        elif aceptada:
+            diff_ema = bpm_vent - self.bpm_ema
+            if abs(diff_ema) >= 0.015:
+                signo = 1 if diff_ema > 0 else -1
+                if (signo > 0 and self._dir_racha >= 0) or (signo < 0 and self._dir_racha <= 0):
+                    self._dir_racha += signo
+                else:
+                    self._dir_racha = signo
+            else:
+                self._dir_racha = 0
+
+            factor_conf = 0.65 + 0.70 * max(0.0, c - 0.25) / 0.75
+            factor_turbo = 1.0 + max(0.0, min(0.55, (v - 1.5) * 0.22))
+            factor_tendencia = 1.35 if abs(self._dir_racha) >= 2 else 1.0
+            alpha = max(0.10, min(0.68, self.alpha_base * factor_conf * factor_turbo * factor_tendencia))
+            self.bpm_ema = self.bpm_ema * (1.0 - alpha) + bpm_vent * alpha
+
+        bpm_actual = round(sanear_bpm(self.bpm_ema, b), 3)
+        desvs_fin = [abs(m["bpm"] - bpm_actual) for m in self.muestras]
+        desvio_bpm = round(sum(desvs_fin) / len(desvs_fin), 3)
+        return {
+            "bpm_ema": bpm_actual,
+            "bpm_ventana": round(bpm_vent, 3),
+            "desvio_bpm": desvio_bpm,
+            "n": n,
+            "aceptada": aceptada,
+        }
+
+
 class AudioSync:
     HOP = 0.005
 
@@ -377,6 +1691,10 @@ class AudioSync:
         self._hops = 0
         self._buf = array.array("h")
         self._hist = collections.deque(maxlen=4)
+        self._nov_dev = 0.14
+        self._nov_prev2 = 0.0
+        self._nov_prev1 = 0.0
+        self._ult_onset_hop = -100
         self._hf_hist = collections.deque(maxlen=16)
         self._hf_base = 0.0
         self._ratio_base = 0.04
@@ -471,20 +1789,33 @@ class AudioSync:
                 self._flujo.close()
         except Exception:
             pass
+        hilo = self._hilo
+        if hilo is not None and hilo.is_alive() and threading.current_thread() is not hilo:
+            try:
+                hilo.join(timeout=0.5)
+            except Exception:
+                pass
         try:
             if self._p is not None:
                 self._p.terminate()
         except Exception:
             pass
+        self._hilo = None
         self._flujo = None
         self._p = None
 
     def _callback(self, datos, frames, info, estado):
+        if self._parar.is_set():
+            pa = self._pa
+            flag = getattr(pa, "paComplete", 1) if pa is not None else 1
+            return (None, flag)
         try:
             self.procesar(datos, time.perf_counter())
         except Exception:
             pass
-        return (None, self._pa.paContinue)
+        pa = self._pa
+        flag = getattr(pa, "paContinue", 0) if pa is not None else 0
+        return (None, flag)
 
     def procesar(self, datos, ahora):
         m = array.array("h")
@@ -524,9 +1855,21 @@ class AudioSync:
             le_hf = math.log(1.0 + hf_e / hop)
             hf_ratio = (hf_e * 40.0) / (low_e + 1.0)
             if len(self._hist) >= 4:
-                nov = le - sum(self._hist) / len(self._hist)
-                if nov > 0.4:
-                    nuevos_ev.append(((self._hops + 0.5) * dur, nov))
+                nov_cur = le - sum(self._hist) / len(self._hist)
+                self._nov_dev = 0.94 * self._nov_dev + 0.06 * min(0.45, max(0.06, abs(nov_cur)))
+                umbral_nov = max(0.32, min(0.78, 0.24 + 1.20 * self._nov_dev))
+                nov_mid = self._nov_prev1
+                hop_mid = self._hops - 1
+                min_gap_s = max(0.035, min(0.085, 0.36 * max(0.08, self.p0)))
+                if (nov_mid > umbral_nov and nov_mid > self._nov_prev2 and nov_mid >= nov_cur
+                        and ((hop_mid - self._ult_onset_hop) * dur) >= min_gap_s):
+                    denom = self._nov_prev2 - 2.0 * nov_mid + nov_cur
+                    delta_h = (max(-0.45, min(0.45, 0.5 * (self._nov_prev2 - nov_cur) / denom))
+                               if denom < -1e-9 else 0.0)
+                    nuevos_ev.append(((hop_mid + 0.5 + delta_h) * dur, nov_mid))
+                    self._ult_onset_hop = hop_mid
+                self._nov_prev2 = self._nov_prev1
+                self._nov_prev1 = nov_cur
             self._hist.append(le)
 
             if self._hops < 2000:
@@ -574,7 +1917,11 @@ class AudioSync:
         return max(rec) if rec else 0.0
 
     @staticmethod
-    def _buscar(T, W, sw, p_lo, p_hi, paso_rel):
+    def _buscar(T, W, sw, p_lo, p_hi, paso_rel, refinar=False):
+        if sw <= 0.0:
+            return (-1.0, p_lo, 0.0, 0.0)
+        muestras = []
+        mejor_idx = -1
         mejor = (-1.0, p_lo, 0.0, 0.0)
         P = p_lo
         while P <= p_hi:
@@ -585,9 +1932,32 @@ class AudioSync:
                 c += w * math.cos(a)
                 s += w * math.sin(a)
             R = math.hypot(c, s) / sw
+            cand = (R, P, c, s)
+            if refinar:
+                muestras.append(cand)
             if R > mejor[0]:
-                mejor = (R, P, c, s)
+                mejor = cand
+                mejor_idx = len(muestras) - 1
             P *= (1.0 + paso_rel)
+
+        if refinar and 0 < mejor_idx < len(muestras) - 1:
+            R_prev, P_prev, _, _ = muestras[mejor_idx - 1]
+            R_best, P_best, _, _ = muestras[mejor_idx]
+            R_next, P_next, _, _ = muestras[mejor_idx + 1]
+            denom = R_prev - 2.0 * R_best + R_next
+            if denom < -1e-12:
+                delta = max(-0.5, min(0.5, 0.5 * (R_prev - R_next) / denom))
+                P_ref = P_best + delta * 0.5 * (P_next - P_prev)
+                if p_lo <= P_ref <= p_hi:
+                    c = s = 0.0
+                    k = 6.283185307179586 / P_ref
+                    for t, w in zip(T, W):
+                        a = k * t
+                        c += w * math.cos(a)
+                        s += w * math.sin(a)
+                    R_ref = math.hypot(c, s) / sw
+                    if R_ref >= mejor[0]:
+                        mejor = (R_ref, P_ref, c, s)
         return mejor
 
     def estimar(self, p0, ancho=0.010, ventana=28.0, ahora=None, minimo=18):
@@ -599,11 +1969,13 @@ class AudioSync:
             eventos_snap = list(self.eventos)
         ahora = ahora if ahora is not None else time.perf_counter()
         off = offs[len(offs) // 10]
+        tau = max(4.5, min(14.0, 28.0 * max(0.08, p0)))
+        vent_eff = min(ventana, max(10.0, tau * 2.2))
         ev = []
         vent_hit = min(0.20, 0.42 * p0)
         for ta, w in eventos_snap:
             t = off + ta
-            if t < ahora - ventana:
+            if t < ahora - vent_eff:
                 continue
             i = bisect.bisect_left(hits, t - vent_hit)
             if i < len(hits) and hits[i] <= t + 0.02:
@@ -617,22 +1989,27 @@ class AudioSync:
         ev.sort(key=lambda x: -x[1])
         ev = ev[:160]
         T = [t for t, _ in ev]
-        # Ponderación exponencial por recencia (tau=14 s) para reaccionar rápido a cambios de PPSSPP
-        W = [w * w * math.exp(-max(0.0, ahora - t) / 14.0) for t, w in ev]
+        # Ponderación exponencial por recencia escalada a p0 para reaccionar rápido en 4x turbo
+        W = [w * w * math.exp(-max(0.0, ahora - t) / tau) for t, w in ev]
         sw = sum(W)
         sw2 = sum(x * x for x in W)
+        if sw <= 0.0 or sw2 <= 0.0:
+            return None
         neff = sw * sw / sw2
         if neff < 10:
             return None
         R, P, c, s = self._buscar(T, W, sw, p0 * (1 - ancho), p0 * (1 + ancho), 0.0004 if ancho > 0.01 else 0.0005)
-        R, P, c, s = self._buscar(T, W, sw, P * 0.9992, P * 1.0008, 0.00004)
+        R, P, c, s = self._buscar(T, W, sw, P * 0.9992, P * 1.0008, 0.00004, refinar=True)
         base = 1.0 / math.sqrt(neff)
         conf = max(0.0, (R - base) / (1.0 - base))
         fase = (math.atan2(s, c) / 6.283185307179586) * P
         return {"periodo": P, "fase": fase, "conf": conf, "n": len(ev), "t": ahora}
 
     def _bucle(self):
-        while not self._parar.wait(2.0 if self.ultimo else 1.2):
+        while True:
+            cadencia = max(0.55, min(2.0, self.p0 * 4.5)) if self.ultimo else 0.9
+            if self._parar.wait(cadencia):
+                break
             try:
                 minimo_est = 12 if (self.ultimo is None and time.perf_counter() - self._t_iniciado >= 4.0) else 18
                 est = self.estimar(self.p0, minimo=minimo_est)
@@ -766,6 +2143,13 @@ class VisionSensor:
     def detener(self):
         self._parar.set()
         self.activo = False
+        hilo = self._hilo
+        if hilo is not None and hilo.is_alive() and threading.current_thread() is not hilo:
+            try:
+                hilo.join(timeout=0.5)
+            except Exception:
+                pass
+        self._hilo = None
         self._prev = None
         self._hist.clear()
         self._qol_prev_patch = None
@@ -1303,6 +2687,7 @@ class CerebroIA:
         self._rec_salud_streak = 0
         self._tendencia_ms_s = 0.0
         # Debounce para guardado JSON (evita I/O en bucle caliente)
+        self._lock = threading.RLock()
         self._guardar_timer = None
         self._guardar_pendiente = False
         self.cargar()
@@ -1315,56 +2700,66 @@ class CerebroIA:
             with open(self.ruta, encoding="utf-8") as fh:
                 raw = json.load(fh)
             if isinstance(raw, dict) and isinstance(raw.get("perfiles"), dict):
-                self.datos = raw
+                with self._lock:
+                    self.datos = raw
         except (OSError, ValueError):
-            self.datos = {"perfiles": {}}
+            with self._lock:
+                self.datos = {"perfiles": {}}
 
     def snapshot_json(self):
-        return json.dumps(self.datos, ensure_ascii=False, indent=1)
+        with self._lock:
+            return json.dumps(self.datos, ensure_ascii=False, indent=1)
 
     def _programar_guardado(self):
         # Debounce: guardar cada 5s maximo, no en cada comando
-        self._guardar_pendiente = True
-        if self._guardar_timer is None:
-            self._guardar_timer = threading.Timer(5.0, self._guardar_ahora)
-            self._guardar_timer.daemon = True
-            self._guardar_timer.start()
+        with self._lock:
+            self._guardar_pendiente = True
+            if self._guardar_timer is None:
+                self._guardar_timer = threading.Timer(5.0, self._guardar_ahora)
+                self._guardar_timer.daemon = True
+                self._guardar_timer.start()
 
     def _guardar_ahora(self):
-        self._guardar_timer = None
-        if not self._guardar_pendiente:
-            return
-        self._guardar_pendiente = False
+        with self._lock:
+            self._guardar_timer = None
+            if not self._guardar_pendiente:
+                return
+            self._guardar_pendiente = False
+            contenido = json.dumps(self.datos, ensure_ascii=False, indent=1)
         if self._guardar_fn:
-            self._guardar_fn(self.ruta, self.snapshot_json())
+            self._guardar_fn(self.ruta, contenido)
         else:
             try:
                 with open(self.ruta, "w", encoding="utf-8") as fh:
-                    fh.write(self.snapshot_json())
+                    fh.write(contenido)
             except OSError:
                 pass
 
     def forzar_guardado(self):
         """Guardar inmediatamente (al parar farm)."""
-        if self._guardar_timer:
-            self._guardar_timer.cancel()
-            self._guardar_timer = None
+        with self._lock:
+            if self._guardar_timer is not None:
+                self._guardar_timer.cancel()
+                self._guardar_timer = None
         self._guardar_ahora()
 
     def perfil(self, vel):
-        return self.datos.get("perfiles", {}).get(self._clave(vel))
+        with self._lock:
+            p = self.datos.get("perfiles", {}).get(self._clave(vel))
+            return dict(p) if isinstance(p, dict) else p
 
     def reiniciar(self, vel=None):
-        if vel is None:
-            self.datos = {"perfiles": {}}
-        else:
-            self.datos.get("perfiles", {}).pop(self._clave(vel), None)
-        self.racha_actual = 0
-        self._caidas_consecutivas = 0
-        self._comp_acum_ms = 0.0
-        self._fase_acum_ia_ms = 0.0
-        self._en_recuperacion = False
-        self._tendencia_ms_s = 0.0
+        with self._lock:
+            if vel is None:
+                self.datos = {"perfiles": {}}
+            else:
+                self.datos.get("perfiles", {}).pop(self._clave(vel), None)
+            self.racha_actual = 0
+            self._caidas_consecutivas = 0
+            self._comp_acum_ms = 0.0
+            self._fase_acum_ia_ms = 0.0
+            self._en_recuperacion = False
+            self._tendencia_ms_s = 0.0
         self._programar_guardado()
         msg = "toda la memoria IA" if vel is None else f"la memoria IA de {self._clave(vel)}x"
         self.log(f">>> Reiniciada {msg} (autofarm_ia_memoria.json).")
@@ -1390,7 +2785,7 @@ class CerebroIA:
             return
         bpm_ap = sanear_bpm(p.get("bpm_optimo", farmer.bpm), farmer.bpm)
         self._tendencia_ms_s = float(p.get("tendencia_ms_s", 0.0) or 0.0)
-        if abs(farmer.bpm - 120.0) < 0.15 and abs(bpm_ap - farmer.bpm) <= 0.8:
+        if abs(farmer.bpm - 120.0) < 0.15 and abs(bpm_ap - farmer.bpm) <= 1.2:
             farmer.bpm = bpm_ap
             farmer.B0 = bpm_ap
             farmer.bpm_segs = [(0.0, bpm_ap)]
@@ -1405,49 +2800,52 @@ class CerebroIA:
 
     def reforzar(self, vel, bpm, fase_ms, racha, tendencia_ms_s=None):
         clave = self._clave(vel)
-        perfiles = self.datos.setdefault("perfiles", {})
-        act = perfiles.get(clave)
-        r = max(1, int(racha))
-        bpm_c = sanear_bpm(bpm, 120.0)
-        fase_c = sanear_fase(fase_ms, 0.0)
-        if not act or act.get("experiencias", 0) == 0:
-            perfiles[clave] = {
-                "bpm_optimo": bpm_c,
-                "fase_optima_ms": fase_c,
-                "tendencia_ms_s": round(float(tendencia_ms_s or 0.0), 3),
-                "mejor_racha": r,
-                "experiencias": 1,
-                "episodios": [],
-            }
-        else:
-            peso = min(0.45, max(0.08, r / (r + 35.0)))
-            bonus = 1.25 if r >= act.get("mejor_racha", 0) else 0.75
-            alpha = min(0.55, peso * bonus)
-            act["bpm_optimo"] = round(act["bpm_optimo"] * (1.0 - alpha) + bpm_c * alpha, 3)
-            act["fase_optima_ms"] = round(act["fase_optima_ms"] * (1.0 - alpha) + fase_c * alpha)
-            if tendencia_ms_s is not None:
-                act["tendencia_ms_s"] = round(act.get("tendencia_ms_s", 0.0) * (1.0 - alpha) + float(tendencia_ms_s) * alpha, 3)
-            act["mejor_racha"] = max(act.get("mejor_racha", 0), r)
-            act["experiencias"] = act.get("experiencias", 0) + 1
+        with self._lock:
+            perfiles = self.datos.setdefault("perfiles", {})
+            act = perfiles.get(clave)
+            r = max(1, int(racha))
+            bpm_c = sanear_bpm(bpm, 120.0)
+            fase_c = sanear_fase(fase_ms, 0.0)
+            if not act or act.get("experiencias", 0) == 0:
+                perfiles[clave] = {
+                    "bpm_optimo": bpm_c,
+                    "fase_optima_ms": fase_c,
+                    "tendencia_ms_s": round(float(tendencia_ms_s or 0.0), 3),
+                    "mejor_racha": r,
+                    "experiencias": 1,
+                    "episodios": [],
+                }
+            else:
+                peso = min(0.45, max(0.08, r / (r + 35.0)))
+                bonus = 1.25 if r >= act.get("mejor_racha", 0) else 0.75
+                alpha = min(0.55, peso * bonus)
+                act["bpm_optimo"] = round(act["bpm_optimo"] * (1.0 - alpha) + bpm_c * alpha, 3)
+                act["fase_optima_ms"] = round(act["fase_optima_ms"] * (1.0 - alpha) + fase_c * alpha)
+                if tendencia_ms_s is not None:
+                    act["tendencia_ms_s"] = round(act.get("tendencia_ms_s", 0.0) * (1.0 - alpha) + float(tendencia_ms_s) * alpha, 3)
+                act["mejor_racha"] = max(act.get("mejor_racha", 0), r)
+                act["experiencias"] = act.get("experiencias", 0) + 1
+            res = dict(perfiles[clave])
         self._programar_guardado()
-        return perfiles[clave]
+        return res
 
     def registrar_episodio(self, vel, tipo, racha, bpm, fase_ms):
         clave = self._clave(vel)
-        perfiles = self.datos.setdefault("perfiles", {})
-        act = perfiles.setdefault(clave, {
-            "bpm_optimo": sanear_bpm(bpm, 120.0),
-            "fase_optima_ms": sanear_fase(fase_ms, 0.0),
-            "tendencia_ms_s": 0.0,
-            "mejor_racha": max(0, int(racha)),
-            "experiencias": 1,
-            "episodios": [],
-        })
-        eps = act.setdefault("episodios", [])
-        eps.append({"t": f"{datetime.datetime.now():%m-%d %H:%M}", "tipo": tipo, "racha": int(racha),
-                    "bpm": round(bpm, 3), "fase": round(fase_ms, 0)})
-        if len(eps) > 20:
-            del eps[:-20]
+        with self._lock:
+            perfiles = self.datos.setdefault("perfiles", {})
+            act = perfiles.setdefault(clave, {
+                "bpm_optimo": sanear_bpm(bpm, 120.0),
+                "fase_optima_ms": sanear_fase(fase_ms, 0.0),
+                "tendencia_ms_s": 0.0,
+                "mejor_racha": max(0, int(racha)),
+                "experiencias": 1,
+                "episodios": [],
+            })
+            eps = act.setdefault("episodios", [])
+            eps.append({"t": f"{datetime.datetime.now():%m-%d %H:%M}", "tipo": tipo, "racha": int(racha),
+                        "bpm": round(bpm, 3), "fase": round(fase_ms, 0)})
+            if len(eps) > 20:
+                del eps[:-20]
         self._programar_guardado()
 
     def _auto_calibrar_bpm_desde_deriva(self, farmer, cmd_num, ahora, fuerza=False):
@@ -1507,8 +2905,17 @@ class CerebroIA:
                 self.log(f">>> IA aprendiendo: racha {self.racha_actual} cmd estables ({perf['bpm_optimo']:.3f} BPM · récord {perf['mejor_racha']}).")
 
         corr_ia_cmd = 0.0
-        activas_4 = [m for m in farmer.obtener_deriva_hist() if m.get("cmd", 0) > 0][-4:]
-        media_4 = (sum(m.get("deriva_ms", 0.0) for m in activas_4) / len(activas_4)) if len(activas_4) >= 4 else 0.0
+        activas_5 = [m for m in farmer.obtener_deriva_hist() if m.get("cmd", 0) > 0][-5:]
+        if len(activas_5) >= 5:
+            vals_5 = [float(m.get("deriva_ms", 0.0)) for m in activas_5]
+            med_5 = sorted(vals_5)[2]
+            idx_max = max(range(5), key=lambda k: abs(vals_5[k] - med_5))
+            vals_trim = [vals_5[k] for k in range(5) if k != idx_max]
+            media_5 = sum(vals_trim) / 4.0
+        elif len(activas_5) >= 4:
+            media_5 = sum(float(m.get("deriva_ms", 0.0)) for m in activas_5) / len(activas_5)
+        else:
+            media_5 = 0.0
 
         # 2. Compensación proactiva por tendencia aprendida cuando no hay audio bloqueado (evita caída en cmd 25-35)
         if not audio_ok and abs(self._tendencia_ms_s) >= 0.06:
@@ -1521,17 +2928,20 @@ class CerebroIA:
                 self._fase_acum_ia_ms += delta_p
                 corr_ia_cmd += delta_p
 
-        # 3. Auto-calibración continua de BPM desde pendiente real de WASAPI (antes de que rompa Fever)
+        # 3. Auto-calibración continua de BPM desde pendiente robusta de WASAPI (antes de que rompa Fever)
         if audio_ok and farmer.auto_bpm and cmd_num % 3 == 0 and len(farmer.e_hist) >= 8:
-            ult_a = list(farmer.e_hist)[-12:]
+            ult_a = list(farmer.e_hist)[-16:]
             t0_a = ult_a[0][0]
             P_a = farmer.periodo_efectivo()
             pts_a = [(t - t0_a, farmer._envolver_fase(e - farmer.e_ref, P_a) * 1000.0) for t, e in ult_a]
             if pts_a[-1][0] >= 8.0:
-                reg_a = farmer._regresion(pts_a)
-                if reg_a and abs(reg_a[0]) >= 0.08:
+                reg_a = farmer._regresion_robusta(pts_a)
+                if reg_a and abs(reg_a[0]) >= 0.05 and reg_a[3] <= 8.0 and (len(pts_a) < 5 or reg_a[2] >= 0.25):
                     pend_a = reg_a[0]
-                    db = max(-0.035, min(0.035, -farmer.bpm * (pend_a / 1000.0) * 0.62))
+                    db = max(-0.045, min(0.045, -farmer.bpm * (pend_a / 1000.0) * 0.68))
+                    if getattr(farmer, "bpm_ema", None) is not None and farmer.bpm_ema.bpm_ema is not None and len(farmer.bpm_ema.muestras) >= 3:
+                        db_ema = max(-0.045, min(0.045, 0.45 * (farmer.bpm_ema.bpm_ema - farmer.bpm)))
+                        db = 0.65 * db + 0.35 * db_ema
                     if abs(db) >= 0.002:
                         nuevo_b = sanear_bpm(farmer.bpm + db, farmer.bpm)
                         if abs(nuevo_b - farmer.B0) <= 1.2:
@@ -1567,12 +2977,13 @@ class CerebroIA:
                     self._ultimo_ajuste_cmd = cmd_num
                     self._rec_paso += 1
                     espiral = (4, -8, 12, -16, 20, -24, 14, -14)
-                    if audio_ok and audio_err_ms is not None and abs(audio_err_ms) >= 4.0:
+                    guiado_audio = audio_ok and audio_err_ms is not None and abs(audio_err_ms) >= 4.0
+                    if guiado_audio:
                         paso_rec = round(max(-8.0, min(8.0, 0.55 * audio_err_ms)))
                     else:
                         idx_e = (self._rec_paso - 1) % len(espiral)
                         paso_rec = espiral[idx_e] * self._dir_exploracion
-                    delta_ap = farmer._aplicar_ajuste_ia_fase(paso_rec)
+                    delta_ap = farmer._aplicar_ajuste_ia_fase(paso_rec, ajustar_ref_audio=not guiado_audio)
                     self._rec_delta_total_ms += delta_ap
                     self._fase_acum_ia_ms += delta_ap
                     corr_ia_cmd += delta_ap
@@ -1580,7 +2991,10 @@ class CerebroIA:
                         self.log(f">>> IA buscando punto Fever (paso {self._rec_paso}): ajuste {delta_ap:+.0f} ms "
                                  f"(fase total {farmer.fase_ms:+.0f} ms).")
         elif (vis_ok and cmd_num >= 10) or (audio_err_ms is not None and cmd_num >= 10):
-            caida_ahora = (vis_ok and fever_v < 0.42) or (audio_err_ms is not None and abs(audio_err_ms) > 22.0)
+            if audio_ok and audio_err_ms is not None and abs(audio_err_ms) <= 9.0:
+                caida_ahora = (vis_ok and fever_v < 0.28)
+            else:
+                caida_ahora = (vis_ok and fever_v < 0.42) or (audio_err_ms is not None and abs(audio_err_ms) > 22.0)
             if caida_ahora:
                 self._caidas_consecutivas += 1
             else:
@@ -1596,11 +3010,12 @@ class CerebroIA:
                 self._rec_delta_total_ms = 0.0
                 self._rec_salud_streak = 0
                 # Elegir dirección inicial más probable según error WASAPI o tendencia acumulada
-                if audio_err_ms is not None and abs(audio_err_ms) >= 4.0:
+                guiado_audio_init = audio_err_ms is not None and abs(audio_err_ms) >= 4.0
+                if guiado_audio_init:
                     paso_init = round(max(-8.0, min(8.0, 0.55 * audio_err_ms)))
                     self._dir_exploracion = 1 if paso_init >= 0 else -1
-                elif len(activas_4) >= 4 and abs(media_4) >= 1.5:
-                    paso_init = round(max(-4.0, min(4.0, -0.45 * media_4)))
+                elif len(activas_5) >= 4 and abs(media_5) >= 1.5:
+                    paso_init = round(max(-4.0, min(4.0, -0.45 * media_5)))
                     self._dir_exploracion = 1 if paso_init >= 0 else -1
                 else:
                     if abs(self._tendencia_ms_s) >= 0.05:
@@ -1608,7 +3023,7 @@ class CerebroIA:
                     else:
                         self._dir_exploracion *= -1
                     paso_init = 4 * self._dir_exploracion
-                delta_ap = farmer._aplicar_ajuste_ia_fase(paso_init)
+                delta_ap = farmer._aplicar_ajuste_ia_fase(paso_init, ajustar_ref_audio=not guiado_audio_init)
                 self._rec_delta_total_ms += delta_ap
                 self._fase_acum_ia_ms += delta_ap
                 corr_ia_cmd += delta_ap
@@ -1617,11 +3032,11 @@ class CerebroIA:
                     tocar_tono_fever("perdido")
                 self.log(f">>> IA detectó pérdida de Fever (mov {mov_pct}% · pulso {int((fever_v or 0.5) * 100)}%): "
                          f"iniciando auto-recuperación ({delta_ap:+.0f} ms).")
-        elif (not audio_ok and len(activas_4) >= 4
-              and abs(media_4) >= 1.1 and (not vis_ok or fever_v < 0.78)):
-            paso_suave = round(max(-2.0, min(2.0, -0.42 * media_4)))
-            if paso_suave == 0 and abs(media_4) >= 1.1:
-                paso_suave = -1 if media_4 > 0 else 1
+        elif (not audio_ok and len(activas_5) >= 4
+              and abs(media_5) >= 1.1 and (not vis_ok or fever_v < 0.78)):
+            paso_suave = round(max(-2.0, min(2.0, -0.42 * media_5)))
+            if paso_suave == 0 and abs(media_5) >= 1.1:
+                paso_suave = -1 if media_5 > 0 else 1
             if paso_suave != 0:
                 delta_s = farmer._aplicar_ajuste_ia_fase(paso_suave)
                 self._fase_acum_ia_ms += delta_s
@@ -1698,6 +3113,7 @@ class Farmer:
         self.audio = None
         self.audio_estado = "audio apagado"
         self.audio_bpm_est = None
+        self.bpm_ema = EstimadorBpmEMA()
         self.e_ms = None
         self.e_hist = collections.deque(maxlen=60)
         self._id_est_aplicado = 0
@@ -1705,6 +3121,7 @@ class Farmer:
         self.ia_activa = True
         self.sonido_fever = False
         self.detectar_habilidad = True
+        self.notif_windows = True
         self.accion_habilidad = "pausar"
         self.slots_cola = ["ataque"]
         self.slot_cola_idx = 0
@@ -1713,6 +3130,7 @@ class Farmer:
         self.progreso_cs_pct = 0.0
         self._ultimo_hab_prog_pct = 0.0
         self._fever_manual_perdido = False
+        self.notificador = NotificadorWindows(log_fn=self.log)
         self._progreso_lock = threading.Lock()
         self.progreso_hist = collections.deque(maxlen=64)
         self.progreso_hist.append({"t_s": 0.0, "prog": 0.0, "cmd": 0, "estancado": False, "subida": False})
@@ -1734,7 +3152,7 @@ class Farmer:
         self._io_hilo = threading.Thread(target=self._io_worker, daemon=True)
         self._io_hilo.start()
 
-    def _aplicar_ajuste_ia_fase(self, ms):
+    def _aplicar_ajuste_ia_fase(self, ms, ajustar_ref_audio=True):
         if not ms:
             return 0.0
         min_ia = sanear_fase(self._fase_inicial_ms - 120.0)
@@ -1743,7 +3161,7 @@ class Farmer:
         delta = nueva - self.fase_ms
         if delta != 0:
             self.fase_ms = nueva
-            if self.e_ref is not None:
+            if ajustar_ref_audio and self.e_ref is not None:
                 self.e_ref -= delta / 1000.0
         return float(delta)
 
@@ -1864,6 +3282,7 @@ class Farmer:
         self.reiniciar_grafica_deriva()
         self.e_ref = None
         self.e_hist.clear()
+        self.bpm_ema.reiniciar()
         self._id_est_aplicado = 0
         self._audio_fll_streak = 0
         self.audio_bpm_est = None
@@ -1954,8 +3373,9 @@ class Farmer:
             t_mono = max(prev["t_s"], t_s) if prev else t_s
             dt_s = max(0.0, t_mono - prev["t_s"]) if prev else 0.0
             d_prog = prog - prev["prog"] if prev else 0.0
+            reinicio_subida = bool(prev and prev.get("subida") and prog < prev["prog"])
             estancado = bool(
-                prev and not es_subida and prog < 100.0
+                prev and not es_subida and not reinicio_subida and prog < 100.0
                 and (dt_s >= 1.5 or cmd > prev["cmd"]) and d_prog < 0.2
             )
             self.progreso_hist.append({
@@ -1984,15 +3404,22 @@ class Farmer:
             if self.pausado:
                 return ("pausado", "En pausa", 0.0, 0)
             return ("inicial", "Esperando datos", 0.0, 0)
-        span_min = max(0.05, (pts[-1]["t_s"] - pts[0]["t_s"]) / 60.0)
-        delta_tot = max(0.0, pts[-1]["prog"] - pts[0]["prog"])
-        ritmo = round(delta_tot / span_min, 1)
         estancs = sum(1 for p in pts if p["estancado"])
+        tramo = pts
+        for idx_p in range(len(pts) - 1, 0, -1):
+            if pts[idx_p]["prog"] < pts[idx_p - 1]["prog"]:
+                tramo = pts[idx_p:]
+                break
+        if len(tramo) < 2:
+            tramo = pts[-2:]
+        span_min = max(0.05, (tramo[-1]["t_s"] - tramo[0]["t_s"]) / 60.0)
+        delta_tot = max(0.0, tramo[-1]["prog"] - tramo[0]["prog"])
+        ritmo = round(delta_tot / span_min, 1)
         if self.pausado:
             return ("pausado", "En pausa", ritmo, estancs)
-        win = pts[-4:]
+        win = tramo[-4:]
         w_delta = max(0.0, win[-1]["prog"] - win[0]["prog"])
-        if any(p["estancado"] for p in pts[-2:]) or (len(pts) >= 3 and w_delta < 0.3 and pts[-1]["prog"] < 100.0):
+        if any(p["estancado"] for p in tramo[-2:]) or (len(tramo) >= 3 and w_delta < 0.3 and tramo[-1]["prog"] < 100.0):
             return ("estancado", "Estancamiento detectado", ritmo, estancs)
         return ("lineal", "Ritmo lineal", ritmo, estancs)
 
@@ -2029,6 +3456,8 @@ class Farmer:
 
         self.habilidades_subidas += 1
         self._ultimo_hab_cmd = self.comandos_hechos
+        self.detector_hab.ultimo_evento_cmd = self._ultimo_hab_cmd
+        self.detector_hab.ultimo_evento_t = time.perf_counter()
         self._limpiar_sensores_habilidad()
         self.registrar_muestra_progreso(es_subida=True)
         if self.sonido_fever and not self.dry_run:
@@ -2051,14 +3480,17 @@ class Farmer:
                 self._ultimo_hab_prog_pct = 0.0
                 nuevo_cmd = cola_cmds[self.slot_cola_idx]
                 self.log(f">>> ¡SUBIDA DE HABILIDAD ({fuente}{conf_txt})! Cambiando de {prev_cmd.upper()} -> {nuevo_cmd.upper()} sin cortar el Fever.")
-                return "continuar"
-            self._ultimo_hab_prog_pct = self.progreso_cs_pct
-            self.pausado = True
-            self.pausar_cronometro()
-            self.estado = "en pausa"
-            self.log(f">>> ¡SUBIDA DE HABILIDAD ({fuente}{conf_txt})! Todas las habilidades de la cola completadas ({prev_cmd.upper()}). Auto-farm en pausa.")
-            return "pausar"
-        if accion == "detener":
+                res_accion = "continuar"
+            else:
+                nuevo_cmd = None
+                self._ultimo_hab_prog_pct = self.progreso_cs_pct
+                self.pausado = True
+                self.pausar_cronometro()
+                self.estado = "en pausa"
+                self.log(f">>> ¡SUBIDA DE HABILIDAD ({fuente}{conf_txt})! Todas las habilidades de la cola completadas ({prev_cmd.upper()}). Auto-farm en pausa.")
+                res_accion = "pausar"
+        elif accion == "detener":
+            nuevo_cmd = None
             self.progreso_cs_pct = 0.0
             self._ultimo_hab_prog_pct = 0.0
             self.pausado = True
@@ -2067,17 +3499,55 @@ class Farmer:
             self.stop.set()
             self.go.set()
             self.log(f">>> ¡SUBIDA DE HABILIDAD ({fuente}{conf_txt})! Auto-farm detenido automáticamente.")
-            return "detener"
-        if accion == "avisar":
+            res_accion = "detener"
+        elif accion == "avisar":
+            nuevo_cmd = None
             self._ultimo_hab_prog_pct = self.progreso_cs_pct
             self.log(f">>> ¡SUBIDA DE HABILIDAD ({fuente}{conf_txt})! Aviso emitido (el farm continúa).")
-            return "continuar"
-        self._ultimo_hab_prog_pct = self.progreso_cs_pct
-        self.pausado = True
-        self.pausar_cronometro()
-        self.estado = "en pausa"
-        self.log(f">>> ¡SUBIDA DE HABILIDAD ({fuente}{conf_txt})! Auto-farm en pausa para revisar en PPSSPP.")
-        return "pausar"
+            res_accion = "continuar"
+        else:
+            nuevo_cmd = None
+            self._ultimo_hab_prog_pct = self.progreso_cs_pct
+            self.pausado = True
+            self.pausar_cronometro()
+            self.estado = "en pausa"
+            self.log(f">>> ¡SUBIDA DE HABILIDAD ({fuente}{conf_txt})! Auto-farm en pausa para revisar en PPSSPP.")
+            res_accion = "pausar"
+
+        if self.notif_windows and not self.dry_run:
+            tit_w, msg_w = construir_notificacion_habilidad(
+                fuente=fuente,
+                confianza=confianza,
+                prev_cmd=prev_cmd,
+                accion=accion,
+                nuevo_cmd=nuevo_cmd,
+                cmds_ventana=cmds_ventana,
+                delta_prog=delta_prog,
+                crono_s=self.obtener_tiempo_sesion_s(),
+                habilidades_subidas=self.habilidades_subidas,
+            )
+            self.notificador.enviar(tit_w, msg_w)
+
+        return res_accion
+
+    def probar_notificacion_windows(self):
+        cola_cmds = self.slots_cola or list(dict.fromkeys(self.secuencia)) or ["ataque"]
+        idx = min(self.slot_cola_idx, len(cola_cmds) - 1) if cola_cmds else 0
+        cmd_act = cola_cmds[idx] if cola_cmds else "ataque"
+        nuevo_cmd = cola_cmds[idx + 1] if (self.accion_habilidad == "siguiente" and idx + 1 < len(cola_cmds)) else None
+        tit, msg = construir_notificacion_habilidad(
+            fuente="prueba",
+            confianza=0.95,
+            prev_cmd=cmd_act,
+            accion=self.accion_habilidad,
+            nuevo_cmd=nuevo_cmd,
+            cmds_ventana=max(self.detector_hab.min_cmds, self.comandos_hechos - self._ultimo_hab_cmd),
+            delta_prog=max(12.0, self.progreso_cs_pct),
+            crono_s=self.obtener_tiempo_sesion_s(),
+            habilidades_subidas=max(1, self.habilidades_subidas + 1),
+        )
+        self.notificador.enviar(tit, msg)
+        self.log(f">>> Notificación de Windows de prueba enviada: {tit}")
 
     def activar_audio(self, activo):
         self.usar_audio = bool(activo)
@@ -2131,6 +3601,36 @@ class Farmer:
             self.ia.forzar_guardado()
         except Exception:
             pass
+
+    def cerrar_recursos(self):
+        """Detiene hilos, guarda estado pendiente y libera hooks, mando virtual y notificador."""
+        self.detener()
+        if self.hilo is not None and self.hilo.is_alive():
+            try:
+                self.hilo.join(timeout=0.8)
+            except Exception:
+                pass
+        if self.kb is not None:
+            try:
+                self.kb.unhook_all_hotkeys()
+            except Exception:
+                pass
+        try:
+            self.ia.forzar_guardado()
+        except Exception:
+            pass
+        if self._io_hilo is not None and self._io_hilo.is_alive():
+            try:
+                self._io_q.put(None)
+                self._io_hilo.join(timeout=0.8)
+            except Exception:
+                pass
+        try:
+            self.notificador.cerrar()
+        except Exception:
+            pass
+        self.pad = None
+        self.pad_mapa = None
 
     def alternar_pausa(self):
         if not self.activo():
@@ -2300,16 +3800,23 @@ class Farmer:
         self.e_ms = e * 1000.0
         self.audio_estado = f"bloqueado (confianza {est['conf']:.2f})"
         vel = sanear_velocidad(self.velocidad)
-        bpm_medido = round(60.0 / (P * vel), 3)
-        self.audio_bpm_est = bpm_medido
+        bpm_inst = 60.0 / (P * vel)
         if est["id"] == self._id_est_aplicado:
+            if self.bpm_ema.bpm_ema is not None:
+                self.audio_bpm_est = round(self.bpm_ema.bpm_ema, 3)
+            else:
+                self.audio_bpm_est = round(bpm_inst, 3)
             return 0.0
         self._id_est_aplicado = est["id"]
+        res_ema = self.bpm_ema.actualizar(bpm_inst, conf=est["conf"], vel=vel, ahora=ahora)
+        bpm_medido = res_ema["bpm_ema"] if res_ema else round(bpm_inst, 3)
+        self.audio_bpm_est = bpm_medido
         self.e_hist.append((ahora, e))
-        if self.auto_bpm and est["conf"] >= 0.32 and abs(bpm_medido - self.B0) <= 0.8:
+        if self.auto_bpm and est["conf"] >= 0.30 and abs(bpm_medido - self.B0) <= 1.0:
             self._audio_fll_streak += 1
             if self._audio_fll_streak >= 2:
-                paso = max(-0.040, min(0.040, 0.32 * (bpm_medido - self.bpm)))
+                ganancia_fll = 0.42 if (vel >= 2.5 and est["conf"] >= 0.38) else 0.34
+                paso = max(-0.045, min(0.045, ganancia_fll * (bpm_medido - self.bpm)))
                 if abs(paso) >= 0.002:
                     self._poner_bpm(self.bpm + paso, "audio")
         else:
@@ -2328,9 +3835,11 @@ class Farmer:
             self._ultima_corr_pll_ms = 0.0
             return 0.0
         if abs(err) <= 0.050:
-            corr_s = max(-0.006, min(0.006, 0.55 * err))
+            lim = 0.008 if vel >= 2.5 else 0.006
+            gain = 0.62 if vel >= 2.5 else 0.55
+            corr_s = max(-lim, min(lim, gain * err))
         else:
-            corr_s = max(-0.008, min(0.008, 0.35 * err))
+            corr_s = max(-0.009 if vel >= 2.5 else -0.008, min(0.009 if vel >= 2.5 else 0.008, 0.38 * err))
         self._ultima_corr_pll_ms = round(corr_s * 1000.0, 2)
         return corr_s
 
@@ -2361,6 +3870,22 @@ class Farmer:
         r2 = 1 - sum(r * r for r in res) / sst if sst > 0 else 1.0
         desv = (sum(r * r for r in res) / n) ** 0.5
         return pend, inter, r2, desv
+
+    @classmethod
+    def _regresion_robusta(cls, pts):
+        reg = cls._regresion(pts)
+        if not reg or len(pts) < 6:
+            return reg
+        pend, inter, _, _ = reg
+        res = [abs(p[1] - (inter + pend * p[0])) for p in pts]
+        mad = sorted(res)[len(res) // 2]
+        umbral = max(5.5, 2.2 * mad)
+        filtrados = [p for p, r in zip(pts, res) if r <= umbral]
+        if len(filtrados) >= max(4, len(pts) // 2) and len(filtrados) < len(pts):
+            reg2 = cls._regresion(filtrados)
+            if reg2:
+                return reg2
+        return reg
 
     def _bpm_equilibrio(self, pts):
         ajustes = [p for p in pts if p[2] == "ajuste"]
@@ -2399,6 +3924,12 @@ class Farmer:
         if abs(self.velocidad - previa) > 0.01:
             self.e_ref = None
             self._audio_fll_streak = 0
+            self.e_hist.clear()
+            self.bpm_ema.reiniciar()
+            self.ia._comp_acum_ms = 0.0
+            self.ia._fase_acum_ia_ms = 0.0
+            p_vel = self.ia.perfil(self.velocidad)
+            self.ia._tendencia_ms_s = float(p_vel.get("tendencia_ms_s", 0.0) or 0.0) if p_vel else 0.0
         if self.audio is not None:
             self.audio.p0 = self.periodo_efectivo()
         if self.activo():
@@ -2808,6 +4339,8 @@ def cli(argv):
     ap.add_argument("--audio", action="store_true")
     ap.add_argument("--sin-ia", action="store_true", help="desactiva la IA interna de visión y aprendizaje")
     ap.add_argument("--sin-habilidad", action="store_true", help="desactiva la detección de subida de habilidad")
+    ap.add_argument("--sin-notif-windows", action="store_true", help="desactiva la notificación emergente de Windows al subir habilidad")
+    ap.add_argument("--sin-updates", action="store_true", help="desactiva la comprobación automática de actualizaciones en GitHub")
     ap.add_argument("--accion-habilidad", choices=["pausar", "siguiente", "detener", "avisar"], default="pausar",
                     help="qué hacer al detectar subida de habilidad (default: pausar)")
     ap.add_argument("--probar", action="store_true")
@@ -2825,6 +4358,7 @@ def cli(argv):
     try:
         f.secuencia = parsear_secuencia(a.secuencia)
     except ValueError as e:
+        f.notificador.cerrar()
         sys.exit(str(e))
     f.inicio, f.bpm, f.velocidad, f.fase_ms = a.inicio, sanear_bpm(a.bpm), sanear_velocidad(a.velocidad), sanear_fase(a.fase_ms)
     f.inicio_comandos = max(1, min(3, a.inicio_comandos))
@@ -2832,6 +4366,7 @@ def cli(argv):
     f.usar_audio = a.audio
     f.ia_activa = not a.sin_ia
     f.detectar_habilidad = not a.sin_habilidad
+    f.notif_windows = not a.sin_notif_windows
     f.accion_habilidad = a.accion_habilidad
     if a.accion_habilidad == "siguiente":
         unicos = list(dict.fromkeys(f.secuencia))
@@ -2848,8 +4383,19 @@ def cli(argv):
         registrar_atajos(f)
         print(f"Auto-farm Patapon 3 DXD v{VERSION} | secuencia: {','.join(f.secuencia)} | vel: {f.velocidad:.2f}x | "
               f"{f.tiempos_por_ciclo * f.periodo_efectivo():.2f} s/cmd")
+        if not a.sin_updates and not a.dry_run:
+            def _avisar_update_cli(info):
+                print(f">>> ¡Nueva versión disponible: v{info['version']} (tienes v{info['actual']})! Descarga: {info['url']}")
+                if f.notif_windows:
+                    f.notificador.enviar(
+                        f"Auto-farm Patapon v{info['version']} disponible",
+                        f"Versión actual: v{info['actual']}. Descarga en GitHub:\n{info['url']}",
+                        flash=False,
+                    )
+            iniciar_comprobacion_actualizaciones(_avisar_update_cli)
         f.iniciar()
     except RuntimeError as e:
+        f.notificador.cerrar()
         sys.exit(str(e))
     try:
         while f.activo():
@@ -2857,6 +4403,8 @@ def cli(argv):
     except KeyboardInterrupt:
         f.detener()
         time.sleep(0.5)
+    finally:
+        f.cerrar_recursos()
 
 
 # ============================================================ ventana tribal completa (Edición Final v5.3)
@@ -3220,6 +4768,42 @@ def gui(dry_run=False):
             return defecto
 
     # ======================================================= COLUMNA IZQUIERDA
+    perfiles_estado = perfiles_por_defecto()
+    perfil_activo_estado = [next(iter(perfiles_estado))]
+    var_perfil_nombre = tk.StringVar(value=perfil_activo_estado[0])
+
+    p0 = panel(col_izq, "PERFILES DE CLASE / UNIDAD", boton_der=("Restaurar base", lambda: _fn_restaurar_perfiles[0]()))
+    _fn_aplicar_perfil = [lambda *_a: None]
+    _fn_guardar_perfil = [lambda *_a: None]
+    _fn_eliminar_perfil = [lambda *_a: None]
+    _fn_restaurar_perfiles = [lambda *_a: None]
+
+    p0.grid_columnconfigure(1, weight=1)
+    lbl(p0, "Perfil", fg="#4a2e16").grid(row=0, column=0, sticky="w", padx=(0, 8), pady=(0, 5))
+    cb_perfil = ttk.Combobox(
+        p0, textvariable=var_perfil_nombre,
+        values=list(perfiles_estado.keys()), state="normal",
+        width=20, style="Patapon.TCombobox", font=F_TEXTO
+    )
+    cb_perfil.grid(row=0, column=1, sticky="ew", padx=(0, 6), pady=(0, 5))
+    btn(p0, "Aplicar", lambda: _fn_aplicar_perfil[0](), AZUL, fuente=F_MINI, padx=9, pady=4).grid(row=0, column=2, sticky="e", pady=(0, 5))
+
+    p0_btns = tk.Frame(p0, bg=PERG)
+    p0_btns.grid(row=1, column=0, columnspan=3, sticky="ew", pady=(0, 5))
+    p0_btns.grid_columnconfigure(0, weight=1)
+    p0_btns.grid_columnconfigure(1, weight=1)
+    btn(p0_btns, "Guardar perfil", lambda: _fn_guardar_perfil[0](), VERDE, fuente=F_MINI, padx=8, pady=4).grid(row=0, column=0, sticky="ew", padx=(0, 3))
+    btn(p0_btns, "Eliminar perfil", lambda: _fn_eliminar_perfil[0](), ROJO, fuente=F_MINI, padx=8, pady=4).grid(row=0, column=1, sticky="ew", padx=(3, 0))
+
+    p0_info = tk.Frame(p0, bg=TARJETA_CLARA, highlightthickness=1, highlightbackground="#d5be87", bd=0)
+    p0_info.grid(row=2, column=0, columnspan=3, sticky="ew")
+    lbl_perfil_resumen = tk.Label(
+        p0_info,
+        text=f"Preset: {resumen_perfil_texto(perfiles_estado[perfil_activo_estado[0]])}",
+        bg=TARJETA_CLARA, fg="#5a3a1e", font=F_MINI, anchor="w", justify="left", wraplength=355, padx=8, pady=4
+    )
+    lbl_perfil_resumen.pack(fill="x")
+
     p1 = panel(col_izq, "01 · ELIGE TU REDOBLE")
     p1.grid_columnconfigure(0, weight=1)
     COMANDO_META = {
@@ -3665,10 +5249,12 @@ def gui(dry_run=False):
     var_ia = tk.BooleanVar(value=True)
     var_sonido = tk.BooleanVar(value=False)
     var_hab = tk.BooleanVar(value=True)
+    var_notif_win = tk.BooleanVar(value=True)
     f.usar_audio = bool(var_audio.get())
     f.auto_bpm = bool(var_auto.get())
     f.ia_activa = bool(var_ia.get())
     f.sonido_fever = bool(var_sonido.get())
+    f.notif_windows = bool(var_notif_win.get())
     ACCION_HAB_OPCIONES = [
         ("Pausar y avisar", "pausar"),
         ("Siguiente comando (cola)", "siguiente"),
@@ -3693,6 +5279,7 @@ def gui(dry_run=False):
 
     def actualizar_hab_cfg(*_):
         f.activar_detectar_habilidad(var_hab.get(), ACCION_LABEL_A_CLAVE.get(var_accion_hab.get(), "pausar"))
+        f.notif_windows = bool(var_notif_win.get())
         estado_w = "readonly" if f.detectar_habilidad else "disabled"
         cb_accion_hab.config(state=estado_w)
         bt_sim_hab.config(state="normal" if f.detectar_habilidad else "disabled")
@@ -3726,9 +5313,43 @@ def gui(dry_run=False):
         _w.bind("<Button-1>", _pulsar_hab_chk)
 
     row_hab_acc = tk.Frame(box_hab, bg=TARJETA_CLARA)
-    row_hab_acc.pack(fill="x", padx=8, pady=(0, 6))
+    row_hab_acc.pack(fill="x", padx=8, pady=(0, 4))
     lbl_hab_acc = tk.Label(row_hab_acc, text="Al subir:", bg=TARJETA_CLARA, fg=BORDE, font=F_MINI)
     lbl_hab_acc.pack(side="left", padx=(0, 5))
+
+    row_hab_win = tk.Frame(box_hab, bg=TARJETA_CLARA)
+    row_hab_win.pack(fill="x", padx=8, pady=(0, 6))
+    cv_nw_chk = tk.Canvas(row_hab_win, width=15, height=15, bg=TARJETA_CLARA, highlightthickness=0, cursor="hand2")
+    cv_nw_chk.pack(side="left", padx=(0, 6), pady=1)
+    lbl_nw_chk = tk.Label(
+        row_hab_win, text="Notificación de Windows al subir habilidad",
+        bg=TARJETA_CLARA, fg=TINTA, font=F_MINI, anchor="w", justify="left", cursor="hand2"
+    )
+    lbl_nw_chk.pack(side="left", fill="x", expand=True)
+
+    def _redibujar_nw_chk(*_):
+        cv_nw_chk.delete("all")
+        if bool(var_notif_win.get()):
+            round_rect(cv_nw_chk, 1, 1, 14, 14, r=3.5, fill=VERDE, outline="#254d18", width=1.1)
+            cv_nw_chk.create_line(3.5, 7.5, 6.5, 10.5, 11.5, 4.2, fill="white", width=1.8, capstyle="round", joinstyle="round")
+        else:
+            round_rect(cv_nw_chk, 1, 1, 14, 14, r=3.5, fill=CAMPO, outline="#8b6b45", width=1.1)
+
+    def _pulsar_nw_chk(_ev=None):
+        var_notif_win.set(not bool(var_notif_win.get()))
+        actualizar_hab_cfg()
+
+    var_notif_win.trace_add("write", _redibujar_nw_chk)
+    _redibujar_nw_chk()
+    for _w in (cv_nw_chk, lbl_nw_chk):
+        _w.bind("<Button-1>", _pulsar_nw_chk)
+
+    bt_test_nw = btn(
+        row_hab_win, "Probar aviso",
+        lambda: (actualizar_hab_cfg(), f.probar_notificacion_windows()),
+        AZUL, ("Segoe UI", 8, "bold"), padx=8, pady=1
+    )
+    bt_test_nw.pack(side="right")
 
     def _hover_hab(encima):
         bg_h = "#fffdf4" if encima else TARJETA_CLARA
@@ -3739,8 +5360,11 @@ def gui(dry_run=False):
         lbl_hab_chk.config(bg=bg_h)
         row_hab_acc.config(bg=bg_h)
         lbl_hab_acc.config(bg=bg_h)
+        row_hab_win.config(bg=bg_h)
+        cv_nw_chk.config(bg=bg_h)
+        lbl_nw_chk.config(bg=bg_h)
 
-    for _w in (box_hab, row_hab_top, cv_hab_chk, lbl_hab_chk, row_hab_acc, lbl_hab_acc):
+    for _w in (box_hab, row_hab_top, cv_hab_chk, lbl_hab_chk, row_hab_acc, lbl_hab_acc, row_hab_win, cv_nw_chk, lbl_nw_chk):
         _w.bind("<Enter>", lambda _e: _hover_hab(True), add="+")
         _w.bind("<Leave>", lambda _e: _hover_hab(False), add="+")
 
@@ -3842,6 +5466,7 @@ def gui(dry_run=False):
         f.ia_activa = bool(var_ia.get())
         f.sonido_fever = bool(var_sonido.get())
         f.detectar_habilidad = bool(var_hab.get())
+        f.notif_windows = bool(var_notif_win.get())
         f.accion_habilidad = ACCION_LABEL_A_CLAVE.get(var_accion_hab.get(), "pausar")
 
     def arrancar(inicio):
@@ -3866,6 +5491,76 @@ def gui(dry_run=False):
         threading.Thread(target=tarea, daemon=True).start()
 
     ruta_cfg = os.path.join(base_dir(), "autofarm_config.json")
+    cfg_updates = [True, ""]
+    var_min_bandeja = tk.BooleanVar(value=True)
+    bandeja = BandejaWindows(al_accion=acciones.put, log_fn=lambda m: cola.put(str(m)))
+    f.notificador.bandeja = bandeja
+    _en_bandeja = [False]
+    _tray_transicion = [False]
+    gui_hwnd = [0]
+
+    def _ocultar_a_bandeja():
+        if _en_bandeja[0] or _tray_transicion[0]:
+            return
+        if not WIN:
+            cola.put("La bandeja del sistema solo está disponible en Windows.")
+            return
+        _tray_transicion[0] = True
+        try:
+            f.notificador.retirar_icono_bandeja()
+            crono_txt = formatear_cronometro(f.obtener_tiempo_sesion_s())
+            est_txt = f.estado if f.activo() else "en espera"
+            ok_tray = bandeja.mostrar_icono(
+                tooltip=construir_tooltip_bandeja(est_txt, crono_txt, f.habilidades_subidas),
+                activo=f.activo(),
+                pausado=f.pausado,
+            )
+            if ok_tray:
+                _en_bandeja[0] = True
+                root.withdraw()
+                cola.put(">>> Ventana oculta en la bandeja del sistema (clic en el icono junto al reloj para restaurar).")
+            else:
+                cola.put("! No se pudo crear el icono en la bandeja del sistema.")
+        finally:
+            root.after(180, lambda: _tray_transicion.__setitem__(0, False))
+
+    def _restaurar_de_bandeja():
+        _tray_transicion[0] = True
+        try:
+            bandeja.ocultar_icono()
+            _en_bandeja[0] = False
+            root.deiconify()
+            try:
+                root.state("normal")
+            except Exception:
+                pass
+            root.lift()
+            try:
+                root.focus_force()
+            except Exception:
+                pass
+            if WIN and gui_hwnd[0]:
+                try:
+                    user32.SetForegroundWindow(gui_hwnd[0])
+                except Exception:
+                    pass
+        finally:
+            root.after(220, lambda: _tray_transicion.__setitem__(0, False))
+
+    def _verificar_minimizado():
+        if _tray_transicion[0] or _en_bandeja[0] or dry_run or not var_min_bandeja.get():
+            return
+        try:
+            if root.state() == "iconic":
+                _ocultar_a_bandeja()
+        except Exception:
+            pass
+
+    def _on_unmap(evt):
+        if evt.widget is not root:
+            return
+        if WIN and not dry_run and not _tray_transicion[0] and not _en_bandeja[0] and var_min_bandeja.get():
+            root.after(25, _verificar_minimizado)
 
     def guardar_config(avisar=False):
         try:
@@ -3873,18 +5568,120 @@ def gui(dry_run=False):
                    "bpm": f.bpm if f.activo() else sanear_bpm(num(e_bpm, float, 120.0)),
                    "velocidad": f.velocidad if f.activo() else sanear_velocidad(vel_var.get()),
                    "fase": f.fase_ms if f.activo() else sanear_fase(num(e_fase, float, 0.0)),
-                   "ciclos": e_ciclos.get(), "horas": e_horas.get(), "auto": bool(var_auto.get()),
-                   "ncmd": sp_ncmd.get(), "audio": bool(var_audio.get()), "ia": bool(var_ia.get()),
+                   "ciclos": max(0, num(e_ciclos, int, 0)),
+                   "horas": max(0.0, num(e_horas, float, 0.0)), "auto": bool(var_auto.get()),
+                   "ncmd": max(1, min(3, num(sp_ncmd, int, 2))), "audio": bool(var_audio.get()), "ia": bool(var_ia.get()),
                    "sonido": bool(var_sonido.get()), "sonido_opt_v2": True,
                    "habilidad": bool(var_hab.get()),
+                   "notif_windows": bool(var_notif_win.get()),
+                   "minimizar_bandeja": bool(var_min_bandeja.get()),
                    "accion_habilidad": ACCION_LABEL_A_CLAVE.get(var_accion_hab.get(), "pausar"),
+                   "buscar_actualizaciones": bool(cfg_updates[0]),
+                   "perfil_activo": perfil_activo_estado[0],
+                   "perfiles": dict(perfiles_estado),
                    "e_ref_ms": None if f.e_ref is None else f.e_ref * 1000.0, "aguante": f.aguante_hist}
+            if cfg_updates[1]:
+                cfg["github_repo"] = cfg_updates[1]
             with open(ruta_cfg, "w", encoding="utf-8") as fh:
                 json.dump(cfg, fh, ensure_ascii=False, indent=1)
             if avisar:
                 cola.put(">>> Configuración guardada en autofarm_config.json.")
         except Exception as e:
             cola.put(f"No se pudo guardar la configuración: {e}")
+
+    def _refrescar_lista_perfiles(nombre_sel=None):
+        nombres = list(perfiles_estado.keys())
+        cb_perfil.config(values=nombres)
+        sel = nombre_sel if nombre_sel in perfiles_estado else perfil_activo_estado[0]
+        if sel not in perfiles_estado and nombres:
+            sel = nombres[0]
+        perfil_activo_estado[0] = sel
+        var_perfil_nombre.set(sel)
+        if sel in perfiles_estado:
+            lbl_perfil_resumen.config(text=f"Preset: {resumen_perfil_texto(perfiles_estado[sel])}")
+
+    def aplicar_perfil_ui(nombre=None):
+        nom = str(nombre if nombre is not None else var_perfil_nombre.get()).strip()
+        if nom not in perfiles_estado:
+            cola.put(f"! Perfil '{nom}' no encontrado. Pulsa 'Guardar perfil' para crearlo.")
+            return False
+        p = sanear_perfil(perfiles_estado[nom])
+        perfil_activo_estado[0] = nom
+        var_perfil_nombre.set(nom)
+        for idx_p, cb in enumerate(combos):
+            cb.set(p["cmds"][idx_p])
+        poner(e_bpm, f"{p['bpm']:.3f}")
+        poner(e_fase, f"{p['fase']:.0f}")
+        validar_fase_visual()
+        poner_vel(p["velocidad"])
+        sp_ncmd.delete(0, "end")
+        sp_ncmd.insert(0, str(p["ncmd"]))
+        var_accion_hab.set(ACCION_CLAVE_A_LABEL.get(p["accion_habilidad"], "Pausar y avisar"))
+        f.secuencia = leer_secuencia()
+        f.slots_cola = leer_slots_cola()
+        f.slot_cola_idx = 0
+        f.bpm = p["bpm"]
+        f.fase_ms = p["fase"]
+        f.inicio_comandos = p["ncmd"]
+        actualizar_hab_cfg()
+        lbl_perfil_resumen.config(text=f"Preset activo: {resumen_perfil_texto(p)}")
+        guardar_config(False)
+        cola.put(f">>> Perfil aplicado: {nom} ({resumen_perfil_texto(p)})")
+        return True
+
+    def guardar_perfil_ui():
+        nom_in = var_perfil_nombre.get().strip()
+        if not nom_in:
+            cola.put("! Escribe un nombre en 'Perfil' antes de guardar.")
+            try:
+                cb_perfil.focus_set()
+            except Exception:
+                pass
+            return False
+        raw = {
+            "cmds": [c.get() for c in combos],
+            "bpm": f.bpm if f.activo() else sanear_bpm(num(e_bpm, float, 120.0)),
+            "velocidad": f.velocidad if f.activo() else sanear_velocidad(vel_var.get()),
+            "fase": f.fase_ms if f.activo() else sanear_fase(num(e_fase, float, 0.0)),
+            "ncmd": max(1, min(3, num(sp_ncmd, int, 2))),
+            "accion_habilidad": ACCION_LABEL_A_CLAVE.get(var_accion_hab.get(), "pausar"),
+        }
+        try:
+            nom = guardar_perfil_en_diccionario(perfiles_estado, nom_in, raw)
+        except ValueError as err:
+            cola.put(f"! {err}")
+            return False
+        _refrescar_lista_perfiles(nom)
+        guardar_config(False)
+        cola.put(f">>> Perfil guardado: {nom} ({resumen_perfil_texto(perfiles_estado[nom])})")
+        return True
+
+    def eliminar_perfil_ui():
+        nom = var_perfil_nombre.get().strip()
+        ok, res_del = eliminar_perfil_de_diccionario(perfiles_estado, nom)
+        if not ok:
+            cola.put(f"! {res_del}")
+            return False
+        _refrescar_lista_perfiles(res_del)
+        guardar_config(False)
+        cola.put(f">>> Perfil eliminado: {nom}")
+        return True
+
+    def restaurar_perfiles_ui():
+        n_add = restaurar_perfiles_base(perfiles_estado)
+        _refrescar_lista_perfiles()
+        guardar_config(False)
+        if n_add > 0:
+            cola.put(f">>> Se restauraron {n_add} perfiles base de Patapon 3.")
+        else:
+            cola.put("Todos los perfiles base ya estaban presentes.")
+
+    _fn_aplicar_perfil[0] = aplicar_perfil_ui
+    _fn_guardar_perfil[0] = guardar_perfil_ui
+    _fn_eliminar_perfil[0] = eliminar_perfil_ui
+    _fn_restaurar_perfiles[0] = restaurar_perfiles_ui
+    cb_perfil.bind("<<ComboboxSelected>>", lambda _e: aplicar_perfil_ui())
+    cb_perfil.bind("<Return>", lambda _e: aplicar_perfil_ui() if var_perfil_nombre.get().strip() in perfiles_estado else guardar_perfil_ui())
 
     p3 = panel(col_der, "03 · ¡A FARMEAR!", boton_der=("Guardar .json", lambda: guardar_config(True)))
     p3.grid_columnconfigure(0, weight=1)
@@ -3916,6 +5713,17 @@ def gui(dry_run=False):
         text="Atajos: Ctrl+Alt+S Inicio/Pausa · Q Parar · F Sin Fever · G Fever OK",
         bg=TARJETA_CALIDA, fg="#5a3a1e", font=("Consolas", 8, "bold"), anchor="center", padx=6, pady=4
     ).pack(fill="x")
+
+    tray_box = tk.Frame(p3, bg=TARJETA_CLARA, highlightthickness=1, highlightbackground=BORDE_SUAVE, bd=0)
+    tray_box.grid(row=6, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+    tray_chk_wrap = tk.Frame(tray_box, bg=TARJETA_CLARA)
+    tray_chk_wrap.pack(side="left", fill="both", expand=True)
+    toggle_card(
+        tray_chk_wrap, "Al minimizar → bandeja", var_min_bandeja,
+        cmd_chk=lambda: guardar_config(False), wrap=190,
+        pack_kw={"fill": "both", "expand": True, "padx": 0, "pady": 0},
+    ).config(highlightthickness=0)
+    btn(tray_box, "Ocultar en bandeja", _ocultar_a_bandeja, "#5a3a1e", fuente=F_MINI, padx=8, pady=4).pack(side="right", padx=6, pady=4)
 
     def limpiar_log():
         texto.config(state="normal")
@@ -4245,6 +6053,17 @@ def gui(dry_run=False):
     barra_ver = tk.Label(barra_frm, text=f"v{VERSION} · Edición Final", bg="#53341a", fg="#ffd27a", font=F_NUM_PEQ, anchor="e", padx=12, pady=6)
     barra_ver.pack(side="right")
 
+    actualizacion_q = queue.Queue()
+    actualizacion_info = [None]
+
+    def _abrir_url_actualizacion(_evt=None):
+        info = actualizacion_info[0]
+        if info and info.get("url"):
+            try:
+                webbrowser.open(info["url"])
+            except Exception:
+                pass
+
     def cargar_config():
         try:
             with open(ruta_cfg, encoding="utf-8") as fh:
@@ -4259,8 +6078,20 @@ def gui(dry_run=False):
             poner(e_fase, f"{sanear_fase(c.get('fase', 0)):.0f}")
             validar_fase_visual()
             poner_vel(c.get("velocidad", 1.0))
-            poner(e_ciclos, c.get("ciclos", 0))
-            poner(e_horas, c.get("horas", 0))
+            try:
+                cic_v = max(0, int(float(c.get("ciclos", 0) or 0)))
+            except (TypeError, ValueError):
+                cic_v = 0
+            try:
+                hor_v = max(0.0, float(str(c.get("horas", 0) or 0).replace(",", ".")))
+            except (TypeError, ValueError):
+                hor_v = 0.0
+            try:
+                ncmd_v = max(1, min(3, int(float(c.get("ncmd", 2) or 2))))
+            except (TypeError, ValueError):
+                ncmd_v = 2
+            poner(e_ciclos, cic_v)
+            poner(e_horas, int(hor_v) if hor_v == int(hor_v) else hor_v)
             var_auto.set(bool(c.get("auto", True)))
             var_audio.set(bool(c.get("audio", True)))
             var_ia.set(bool(c.get("ia", True)))
@@ -4268,15 +6099,21 @@ def gui(dry_run=False):
             sonido_val = c.get("sonido", False)
             var_sonido.set(bool(sonido_val) if c.get("sonido_opt_v2") else False)
             var_hab.set(bool(c.get("habilidad", True)))
+            var_notif_win.set(bool(c.get("notif_windows", True)))
+            var_min_bandeja.set(bool(c.get("minimizar_bandeja", True)))
             var_accion_hab.set(ACCION_CLAVE_A_LABEL.get(c.get("accion_habilidad", "pausar"), "Pausar y avisar"))
+            cfg_updates[0] = bool(c.get("buscar_actualizaciones", True))
+            repo_c = c.get("github_repo", "")
+            cfg_updates[1] = repo_c.strip() if isinstance(repo_c, str) else ""
             f.auto_bpm = bool(var_auto.get())
             f.usar_audio = bool(var_audio.get())
             f.ia_activa = bool(var_ia.get())
             f.sonido_fever = bool(var_sonido.get())
+            f.notif_windows = bool(var_notif_win.get())
             actualizar_hab_cfg()
             f.slots_cola = leer_slots_cola()
             sp_ncmd.delete(0, "end")
-            sp_ncmd.insert(0, str(c.get("ncmd", 2)))
+            sp_ncmd.insert(0, str(ncmd_v))
             # Validar e_ref_ms antes de asignar
             e_ref_ms = c.get("e_ref_ms")
             if e_ref_ms is not None:
@@ -4290,6 +6127,10 @@ def gui(dry_run=False):
                 f.aguante_hist = [float(x) for x in aguante if isinstance(x, (int, float))][-5:]
             else:
                 f.aguante_hist = []
+            perfiles_c, activo_c = cargar_perfiles_desde_config(c)
+            perfiles_estado.clear()
+            perfiles_estado.update(perfiles_c)
+            _refrescar_lista_perfiles(activo_c)
         except Exception as e:
             cola.put(f"No se pudo leer la configuracion guardada: {e}")
     def poll_golpes():
@@ -4328,12 +6169,60 @@ def gui(dry_run=False):
             medidor.itemconfig(relleno_med, fill=col_med)
         ui_cfg("margen_pct", lbl_margen_pct, text=f"{int(round(pct))}%")
 
-    def refrescar():
+    _cerrando_gui = [False]
+
+    def procesar_acciones():
+        if _cerrando_gui[0]:
+            return False
         try:
             while True:
                 acc = acciones.get_nowait()
                 if acc == "ya":
                     arrancar("ya")
+                elif acc == "tray_restaurar":
+                    _restaurar_de_bandeja()
+                elif acc == "tray_ya":
+                    if not f.activo():
+                        arrancar("ya")
+                elif acc == "tray_pausa":
+                    f.alternar_pausa()
+                elif acc == "tray_detener":
+                    f.detener()
+                elif acc == "tray_salir":
+                    cerrar()
+                    return True
+        except queue.Empty:
+            pass
+        return False
+
+    def poll_acciones():
+        if procesar_acciones() or _cerrando_gui[0]:
+            return
+        root.after(80, poll_acciones)
+
+    def refrescar():
+        if _cerrando_gui[0] or procesar_acciones():
+            return
+        try:
+            while True:
+                info = actualizacion_q.get_nowait()
+                if info and info.get("hay_nueva"):
+                    actualizacion_info[0] = info
+                    cola.put(f">>> ¡Nueva versión disponible: v{info['version']} (actual v{info['actual']})! Clic en la barra inferior o visita: {info['url']}")
+                    if f.notif_windows and not dry_run:
+                        f.notificador.enviar(
+                            f"Auto-farm Patapon v{info['version']} disponible",
+                            f"Tienes v{info['actual']}. Haz clic en 'Nueva v{info['version']}' en la app para descargar.",
+                            flash=False,
+                        )
+                    ui_cfg(
+                        "barra_ver_upd",
+                        barra_ver,
+                        text=f"⬇ Nueva v{info['version']} disponible (clic)",
+                        fg="#7ee787",
+                        cursor="hand2",
+                    )
+                    barra_ver.bind("<Button-1>", _abrir_url_actualizacion)
         except queue.Empty:
             pass
         if not cola.empty():
@@ -4477,11 +6366,26 @@ def gui(dry_run=False):
         dibujar_grafica_deriva()
         dibujar_grafica_progreso()
         refrescar_auditoria()
+        bandeja.actualizar_estado(
+            activo=activo,
+            pausado=f.pausado,
+            estado=f.estado if activo else "en espera",
+            crono_txt=crono_txt,
+            habilidades=f.habilidades_subidas,
+        )
         root.after(220 if activo else 350, refrescar)
 
     def cerrar():
+        if _cerrando_gui[0]:
+            return
+        _cerrando_gui[0] = True
+        _en_bandeja[0] = False
+        try:
+            bandeja.cerrar()
+        except Exception:
+            pass
         guardar_config()
-        f.detener()
+        f.cerrar_recursos()
         # Cerrar handle del mutex de instancia unica
         global _instancia
         if WIN and _instancia:
@@ -4493,6 +6397,7 @@ def gui(dry_run=False):
         root.destroy()
 
     root.protocol("WM_DELETE_WINDOW", cerrar)
+    root.bind("<Unmap>", _on_unmap)
     try:
         registrar_atajos(f, al_iniciar=lambda: acciones.put("ya"))
     except RuntimeError as e:
@@ -4500,13 +6405,30 @@ def gui(dry_run=False):
     cargar_config()
     refrescar_primero()
     refrescar_auditoria(forzar=True)
+    if not dry_run and cfg_updates[0]:
+        iniciar_comprobacion_actualizaciones(
+            actualizacion_q.put,
+            version_actual=VERSION,
+            repo=cfg_updates[1] or None,
+        )
     cola.put(f">>> Auto-farm Patapon 3 DXD v{VERSION} (Edición Final) listo.")
     cola.put("Elige comandos y velocidad de PPSSPP, pulsa ¡EMPEZAR! y toca tú los primeros comandos.")
     cola.put("En modo acelerado fija 'Velocidad alternativa' en PPSSPP (ej. 200%, NO 0% ilimitado).")
     refrescar()
+    poll_acciones()
     poll_golpes()
     animar_aros()
     root.update_idletasks()
+    if WIN:
+        try:
+            frm_hex = root.wm_frame()
+            gui_hwnd[0] = int(frm_hex, 16) if isinstance(frm_hex, str) and frm_hex.startswith("0x") else int(root.winfo_id())
+        except Exception:
+            try:
+                gui_hwnd[0] = int(root.winfo_id())
+            except Exception:
+                gui_hwnd[0] = 0
+    f.notificador.hwnd_fn = lambda: gui_hwnd[0] or None
     ah = min(max(VH, root.winfo_reqheight()), sh - 52)
     aw = min(max(VW, root.winfo_reqwidth()), sw - 16)
     root.geometry(f"{aw}x{ah}+{max(0, (sw - aw) // 2)}+{max(0, (sh - ah) // 2 - 12)}")

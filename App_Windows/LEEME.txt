@@ -19,6 +19,6 @@ AUTO-FARM PATAPON 3 DXD v5.3 (EDICIÓN FINAL) - WINDOWS (.EXE / .PYW) + PPSSPP
 4. EVITAR PERDER EL FEVER (COMANDO ~30) Y PILOTO IA AUTÓNOMO:
    - Mantén activa la casilla "Piloto IA autónomo (visión de movimientos + aprendizaje)" junto con "Sincronizar con el audio del juego (WASAPI)" y las notificaciones sonoras de Fever.
    - La IA observa los movimientos y el pulso visual de PPSSPP (GDI 48x27 en segundo plano), refuerza automáticamente cada racha estable en "autofarm_ia_memoria.json" (por velocidad 1x..4x) y aplica un reajuste suave basado en la media móvil de las últimas 5 muestras de deriva para no romper el Fever.
-   - Detección de habilidad (Patapon 3 DXD + Madwig QoL): combina audio y la notificación en pantalla de subida o dominio al 100% de Habilidad de Clase, pausando o cambiando al siguiente comando según lo que elijas.
+   - Detección de habilidad (Patapon 3 DXD + Madwig QoL): combina audio y la notificación en pantalla de subida o dominio al 100% de Habilidad de Clase, lanzando una notificación emergente nativa de Windows (Centro de notificaciones + aviso en barra) mientras pausa o cambia al siguiente comando.
    - Si usas Modo Acelerado en PPSSPP (Configuración > Velocidad alternativa): NO pongas "0% (ilimitado)", pon un porcentaje FIJO (ej. 200% = 2x, 300% = 3x) y elige la misma velocidad (1x..4x) en el programa.
    - Atajos globales: Ctrl+Alt+S (empezar ya / pausa) · Ctrl+Alt+Q (detener) · Ctrl+Alt+F (perdí el Fever) · Ctrl+Alt+G (Fever bien).
