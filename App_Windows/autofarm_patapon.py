@@ -218,12 +218,14 @@ def esperar_hasta(objetivo, stop_ev=None):
             break
         if resto > _margen[0] + 0.0008:
             time.sleep(min(0.05, resto - _margen[0]))
-        elif resto > 0.0006:
-            # Cede CPU a PPSSPP sin desperdiciar un núcleo completo antes del sub-ms final
-            time.sleep(0)
+        elif resto > 0.0002:
+            # Busy-wait final para precision sub-ms (sleep(0) no garantiza retorno rapido en Windows)
+            time.sleep(0.0001)
+        else:
+            # Spin-wait ultimos ~200us para precision de compas
+            pass
     if (stop_ev is None or not stop_ev.is_set()) and (time.perf_counter() - objetivo > 0.0018 and _margen[0] < 0.012):
         _margen[0] = min(0.012, round(_margen[0] * 1.5, 5))
-
 
 def sanear_bpm(valor, defecto=120.0):
     try:
