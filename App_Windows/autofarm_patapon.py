@@ -4237,7 +4237,9 @@ def gui(dry_run=False):
             var_auto.set(bool(c.get("auto", True)))
             var_audio.set(bool(c.get("audio", True)))
             var_ia.set(bool(c.get("ia", True)))
-            var_sonido.set(bool(c.get("sonido", c.get("soundEnabled", False))) if c.get("sonido_opt_v2") else False)
+            # Unificar clave: usar solo "sonido" (soundEnabled era legacy)
+            sonido_val = c.get("sonido", False)
+            var_sonido.set(bool(sonido_val) if c.get("sonido_opt_v2") else False)
             var_hab.set(bool(c.get("habilidad", True)))
             var_accion_hab.set(ACCION_CLAVE_A_LABEL.get(c.get("accion_habilidad", "pausar"), "Pausar y avisar"))
             f.auto_bpm = bool(var_auto.get())
@@ -4248,12 +4250,21 @@ def gui(dry_run=False):
             f.slots_cola = leer_slots_cola()
             sp_ncmd.delete(0, "end")
             sp_ncmd.insert(0, str(c.get("ncmd", 2)))
-            if c.get("e_ref_ms") is not None:
-                f.e_ref = float(c["e_ref_ms"]) / 1000.0
-            f.aguante_hist = [float(x) for x in c.get("aguante", [])][-5:]
+            # Validar e_ref_ms antes de asignar
+            e_ref_ms = c.get("e_ref_ms")
+            if e_ref_ms is not None:
+                try:
+                    f.e_ref = float(e_ref_ms) / 1000.0
+                except (ValueError, TypeError):
+                    pass  # Ignorar valor invalido
+            # Validar aguante_hist
+            aguante = c.get("aguante", [])
+            if isinstance(aguante, list):
+                f.aguante_hist = [float(x) for x in aguante if isinstance(x, (int, float))][-5:]
+            else:
+                f.aguante_hist = []
         except Exception as e:
-            cola.put(f"No se pudo leer la configuración guardada: {e}")
-
+            cola.put(f"No se pudo leer la configuracion guardada: {e}")
     def poll_golpes():
         try:
             while True:
