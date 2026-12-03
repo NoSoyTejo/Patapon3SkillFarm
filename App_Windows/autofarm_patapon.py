@@ -202,6 +202,9 @@ def fin_alto_rendimiento():
         except Exception:
             pass
 
+import atexit
+atexit.register(fin_alto_rendimiento)
+
 
 _margen = [0.0025]
 
