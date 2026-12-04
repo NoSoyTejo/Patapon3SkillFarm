@@ -7,7 +7,7 @@ Automatizador de *class skills* para **Patapon 3 DXD** en **PPSSPP (Windows)** m
 ## Características clave
 
 - **Auto-farm para Patapon 3 DXD en PPSSPP Windows:** envía secuencias rítmicas configurables de hasta 3 comandos (*Ataque*, *Marcha*, *Defensa*, *Carga*, *Retirada*) tras detectar tus golpes iniciales.
-- **Mando virtual Xbox 360 (`ViGEmBus` / `vgamepad`):** inyecta pulsaciones directamente a PPSSPP sin secuestrar tu teclado ni exigir foco continuo.
+- **Mando virtual Xbox 360 (`ViGEmBus` / `vgamepad`) + modo ventana directa:** inyecta pulsaciones directamente a PPSSPP sin secuestrar tu teclado, desconecta automáticamente el mando virtual al pausar/detener o al abrir otro juego para no interferir con él, y ofrece el modo **Solo ventana PPSSPP** (teclas directas sin mando Xbox) para jugar otra cosa al mismo tiempo.
 - **Mantiene el *Fever* en segundo plano:** sigue ejecutando el compás estable incluso con la ventana del emulador en segundo plano o minimizada (con detección automática de `PPSSPPWnd`).
 - **Turbo PPSSPP `1×`–`4×`:** escalado rítmico preciso para jugar con velocidad alternativa fija (`100%`–`400%`, evitando `0%` ilimitado).
 - **Piloto IA autónomo:** captura visual GDI ligera (`48×27`), aprendizaje persistente en memoria JSON (`autofarm_ia_memoria.json`) y reajuste suave mediante media móvil de 5 muestras.

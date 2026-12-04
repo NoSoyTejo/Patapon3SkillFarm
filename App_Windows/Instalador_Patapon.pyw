@@ -562,10 +562,11 @@ def abrir_asistente():
             except Exception:
                 pass
         except Exception as exc:
-            progreso_ui(0, f"Error: {exc}")
-            log_ui(f"ERROR: {exc}")
+            err_msg = str(exc)
+            progreso_ui(0, f"Error: {err_msg}")
+            log_ui(f"ERROR: {err_msg}")
             try:
-                root.after(0, lambda: messagebox.showerror(APP_NOMBRE, str(exc)))
+                root.after(0, lambda m=err_msg: messagebox.showerror(APP_NOMBRE, m))
             except Exception:
                 pass
         finally:

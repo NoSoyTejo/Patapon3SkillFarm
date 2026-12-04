@@ -228,6 +228,25 @@ if WIN:
     user32.RegisterWindowMessageW.restype = ctypes.c_uint
     user32.GetWindowThreadProcessId.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]
     user32.GetWindowThreadProcessId.restype = ctypes.c_uint32
+    user32.MapVirtualKeyW.argtypes = [ctypes.c_uint, ctypes.c_uint]
+    user32.MapVirtualKeyW.restype = ctypes.c_uint
+    user32.VkKeyScanW.argtypes = [ctypes.c_wchar]
+    user32.VkKeyScanW.restype = ctypes.c_short
+    user32.GetWindowRect.argtypes = [ctypes.c_void_p, ctypes.POINTER(_RECT)]
+    user32.GetWindowRect.restype = ctypes.c_bool
+
+    class _MONITORINFO(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", ctypes.c_uint32),
+            ("rcMonitor", _RECT),
+            ("rcWork", _RECT),
+            ("dwFlags", ctypes.c_uint32),
+        ]
+
+    user32.MonitorFromWindow.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    user32.MonitorFromWindow.restype = ctypes.c_void_p
+    user32.GetMonitorInfoW.argtypes = [ctypes.c_void_p, ctypes.POINTER(_MONITORINFO)]
+    user32.GetMonitorInfoW.restype = ctypes.c_bool
 
     class _MEMORY_BASIC_INFORMATION(ctypes.Structure):
         _fields_ = [
@@ -252,6 +271,10 @@ if WIN:
         ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t)
     ]
     kernel32.ReadProcessMemory.restype = ctypes.c_bool
+    kernel32.QueryFullProcessImageNameW.argtypes = [
+        ctypes.c_void_p, ctypes.c_uint32, ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_uint32)
+    ]
+    kernel32.QueryFullProcessImageNameW.restype = ctypes.c_bool
 
 
 def base_dir():
@@ -342,6 +365,241 @@ def enfocar_ppsspp():
     except Exception:
         pass
     return True, titulo
+
+
+_VK_ESPECIALES = {
+    "space": (0x20, False),
+    "espacio": (0x20, False),
+    "enter": (0x0D, False),
+    "return": (0x0D, False),
+    "tab": (0x09, False),
+    "esc": (0x1B, False),
+    "escape": (0x1B, False),
+    "backspace": (0x08, False),
+    "shift": (0x10, False),
+    "ctrl": (0x11, False),
+    "alt": (0x12, False),
+    "left": (0x25, True),
+    "izquierda": (0x25, True),
+    "up": (0x26, True),
+    "arriba": (0x26, True),
+    "right": (0x27, True),
+    "derecha": (0x27, True),
+    "down": (0x28, True),
+    "abajo": (0x28, True),
+    "-": (0xBD, False),
+    "=": (0xBB, False),
+    ",": (0xBC, False),
+    ".": (0xBE, False),
+    "/": (0xBF, False),
+    ";": (0xBA, False),
+    "'": (0xDE, False),
+    "[": (0xDB, False),
+    "]": (0xDD, False),
+    "\\": (0xDC, False),
+    "`": (0xC0, False),
+}
+for _fn_i in range(1, 13):
+    _VK_ESPECIALES[f"f{_fn_i}"] = (0x6F + _fn_i, False)
+
+_SCAN_FALLBACK = {
+    "a": 0x1E, "b": 0x30, "c": 0x2E, "d": 0x20, "e": 0x12, "f": 0x21,
+    "g": 0x22, "h": 0x23, "i": 0x17, "j": 0x24, "k": 0x25, "l": 0x26,
+    "m": 0x32, "n": 0x31, "o": 0x18, "p": 0x19, "q": 0x10, "r": 0x13,
+    "s": 0x1F, "t": 0x14, "u": 0x16, "v": 0x2F, "w": 0x11, "x": 0x2D,
+    "y": 0x15, "z": 0x2C,
+    "0": 0x0B, "1": 0x02, "2": 0x03, "3": 0x04, "4": 0x05,
+    "5": 0x06, "6": 0x07, "7": 0x08, "8": 0x09, "9": 0x0A,
+    "-": 0x0C, "=": 0x0D, ",": 0x33, ".": 0x34, "/": 0x35,
+    ";": 0x27, "'": 0x28, "[": 0x1A, "]": 0x1B, "\\": 0x2B, "`": 0x29,
+    "space": 0x39, "espacio": 0x39, "enter": 0x1C, "return": 0x1C,
+    "tab": 0x0F, "esc": 0x01, "escape": 0x01, "backspace": 0x0E,
+    "up": 0x48, "arriba": 0x48, "left": 0x4B, "izquierda": 0x4B,
+    "right": 0x4D, "derecha": 0x4D, "down": 0x50, "abajo": 0x50,
+}
+
+_PROCESOS_IGNORAR_SIEMPRE = {
+    "ppssppwindows.exe", "ppssppwindows64.exe", "ppsspp.exe", "ppssppqt.exe", "ppssppsdl.exe",
+    "autofarm_patapon.exe", "autofarm_patapon3.exe", "python.exe", "pythonw.exe", "py.exe",
+    "explorer.exe", "dwm.exe", "taskmgr.exe", "shellexperiencehost.exe", "searchhost.exe",
+    "startmenuexperiencehost.exe", "applicationframehost.exe", "lockapp.exe", "snippingtool.exe",
+    "screenclippinghost.exe", "systemsettings.exe", "textinputhost.exe",
+    "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "opera_gx.exe",
+    "vivaldi.exe", "arc.exe", "waterfox.exe",
+    "vlc.exe", "mpv.exe", "mpc-hc64.exe", "mpc-hc.exe", "potplayermini64.exe", "obs64.exe", "obs32.exe",
+}
+
+_PROCESOS_ESCRITORIO_VENTANA = {
+    "discord.exe", "spotify.exe", "slack.exe", "telegram.exe", "whatsapp.exe",
+    "code.exe", "notepad.exe", "notepad++.exe", "windowsterminal.exe", "cmd.exe",
+    "powershell.exe", "pwsh.exe", "steam.exe", "steamwebhelper.exe", "epicgameslauncher.exe",
+    "winword.exe", "excel.exe", "powerpnt.exe", "onenote.exe",
+}
+
+_PREFIJOS_JUEGOS_CONOCIDOS = (
+    "retroarch", "dolphin", "pcsx2", "rpcs3", "yuzu", "ryujinx", "cemu", "duckstation",
+    "xenia", "citra", "azahar", "melonds", "desmume", "mgba", "vita3k", "shadps4",
+    "robloxplayer", "minecraft", "javaw", "osu!", "terraria", "stardew", "genshinimpact",
+    "starrail", "zenlesszonezero", "wuthering", "valorant", "league of legends",
+    "rocketleague", "eldenring", "darksouls", "sekiro", "armoredcore6", "monsterhunter",
+    "hollow_knight", "silksong", "balatro", "hades", "deadcells", "slaythespire",
+    "factorio", "rimworld", "cs2", "dota2", "r5apex", "fortnite", "overwatch",
+    "warframe", "pathofexile", "diablo", "cyberpunk2077", "witcher3", "gta5", "gtav",
+    "rdr2", "palworld", "helldivers2",
+)
+
+
+def construir_lparam_tecla(scan, key_up=False, extendida=False):
+    """Construye el parámetro lParam Win32 para WM_KEYDOWN/WM_KEYUP compatible con c_ssize_t."""
+    lp = 1 | ((int(scan) & 0xFF) << 16)
+    if extendida:
+        lp |= (1 << 24)
+    if key_up:
+        lp |= (1 << 30) | (1 << 31)
+    if lp >= 0x80000000:
+        lp -= 0x100000000
+    return lp
+
+
+def resolver_vk_scan(tecla):
+    """Devuelve (vk, scan, extendida) para enviar teclas por mensaje directo de ventana."""
+    t = str(tecla or "a").strip().lower()
+    if not t:
+        t = "a"
+    extendida = False
+    if t in _VK_ESPECIALES:
+        vk, extendida = _VK_ESPECIALES[t]
+    elif len(t) == 1:
+        vk = 0
+        if WIN:
+            try:
+                res = int(user32.VkKeyScanW(t))
+                if res != -1:
+                    vk = res & 0xFF
+            except Exception:
+                vk = 0
+        if not vk:
+            ch = t.upper()
+            vk = ord(ch) if ("A" <= ch <= "Z" or "0" <= ch <= "9") else ord("A")
+    else:
+        vk = ord(t[0].upper()) if ("a" <= t[0] <= "z" or "0" <= t[0] <= "9") else 0x41
+
+    scan = 0
+    if WIN:
+        try:
+            scan = int(user32.MapVirtualKeyW(vk, 0)) & 0xFF
+        except Exception:
+            scan = 0
+    if not scan:
+        scan = _SCAN_FALLBACK.get(t, _SCAN_FALLBACK.get(chr(vk).lower() if 0x20 <= vk <= 0x7A else "", 0))
+    return vk, scan, extendida
+
+
+def enviar_tecla_ventana(hwnd, tecla, mantener_s=0.04, post_fn=None, sleep_fn=time.sleep):
+    """Envía WM_KEYDOWN y WM_KEYUP directo al HWND de PPSSPP sin crear mando Xbox global."""
+    if not hwnd:
+        return False
+    if post_fn is None:
+        if not WIN:
+            return False
+        post_fn = user32.PostMessageW
+    vk, scan, ext = resolver_vk_scan(tecla)
+    lp_down = construir_lparam_tecla(scan, key_up=False, extendida=ext)
+    lp_up = construir_lparam_tecla(scan, key_up=True, extendida=ext)
+    ok_down = bool(post_fn(hwnd, 0x0100, vk, lp_down))
+    if not ok_down:
+        with _ppsspp_cache_lock:
+            if _ppsspp_cache[0] == hwnd:
+                _ppsspp_cache[:] = [None, "", 0.0]
+        return False
+    sleep_fn(max(0.008, float(mantener_s)))
+    ok_up = bool(post_fn(hwnd, 0x0101, vk, lp_up))
+    if not ok_up:
+        with _ppsspp_cache_lock:
+            if _ppsspp_cache[0] == hwnd:
+                _ppsspp_cache[:] = [None, "", 0.0]
+    return ok_up
+
+
+def es_ventana_otro_juego(nombre_exe, titulo="", rect=None, mon_rect=None):
+    """Determina si la ventana enfocada pertenece a otro juego o app a pantalla completa."""
+    exe = os.path.basename(str(nombre_exe or "")).strip().lower()
+    tit = str(titulo or "").strip().lower()
+    if not exe and not tit:
+        return False
+    if "ppsspp" in exe or tit.startswith("ppsspp") or "auto-farm patapon" in tit:
+        return False
+    if exe in _PROCESOS_IGNORAR_SIEMPRE:
+        return False
+    base = exe[:-4] if exe.endswith(".exe") else exe
+    for pref in _PREFIJOS_JUEGOS_CONOCIDOS:
+        if base == pref or base.startswith(pref):
+            return True
+    es_fullscreen = False
+    if rect is not None and mon_rect is not None and len(rect) == 4 and len(mon_rect) == 4:
+        rw = max(0, int(rect[2]) - int(rect[0]))
+        rh = max(0, int(rect[3]) - int(rect[1]))
+        mw = max(1, int(mon_rect[2]) - int(mon_rect[0]))
+        mh = max(1, int(mon_rect[3]) - int(mon_rect[1]))
+        if rw >= mw * 0.96 and rh >= mh * 0.96:
+            es_fullscreen = True
+    if es_fullscreen:
+        return True
+    if exe in _PROCESOS_ESCRITORIO_VENTANA:
+        return False
+    return False
+
+
+def detectar_otro_juego_en_foco():
+    """Inspecciona la ventana activa de Windows para detectar si estás jugando otro título.
+    Devuelve True si hay otro juego en foco, False si es PPSSPP/escritorio normal,
+    o None si el foco es neutro/transitorio (p. ej. la propia ventana de Auto-farm)."""
+    if not WIN:
+        return False, "", ""
+    try:
+        fg = user32.GetForegroundWindow()
+        if not fg:
+            return None, "", ""
+        hwnd_pp, _, _ = buscar_ppsspp_info()
+        if hwnd_pp and int(fg) == int(hwnd_pp):
+            return False, "ppsspp", ""
+        pid = ctypes.c_uint32(0)
+        user32.GetWindowThreadProcessId(fg, ctypes.byref(pid))
+        if not pid.value:
+            return None, "", ""
+        if int(pid.value) == os.getpid():
+            return None, "autofarm", ""
+        n = user32.GetWindowTextLengthW(fg)
+        tit = ""
+        if n > 0:
+            buf_t = ctypes.create_unicode_buffer(min(256, n + 1))
+            user32.GetWindowTextW(fg, buf_t, len(buf_t))
+            tit = buf_t.value
+        exe = ""
+        hproc = kernel32.OpenProcess(0x1000, False, pid.value)
+        if hproc:
+            try:
+                sz = ctypes.c_uint32(512)
+                buf_p = ctypes.create_unicode_buffer(512)
+                if kernel32.QueryFullProcessImageNameW(hproc, 0, buf_p, ctypes.byref(sz)):
+                    exe = os.path.basename(buf_p.value)
+            finally:
+                kernel32.CloseHandle(hproc)
+        rect_tup = None
+        mon_tup = None
+        rc = _RECT()
+        if user32.GetWindowRect(fg, ctypes.byref(rc)):
+            rect_tup = (rc.left, rc.top, rc.right, rc.bottom)
+            hmon = user32.MonitorFromWindow(fg, 2)
+            if hmon:
+                mi = _MONITORINFO()
+                mi.cbSize = ctypes.sizeof(_MONITORINFO)
+                if user32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
+                    mr = mi.rcMonitor
+                    mon_tup = (mr.left, mr.top, mr.right, mr.bottom)
+        return es_ventana_otro_juego(exe, tit, rect_tup, mon_tup), exe, tit
+    except Exception:
+        return None, "", ""
 
 
 class _PowerThrottling(ctypes.Structure):
@@ -3448,7 +3706,7 @@ class AutoDetectorPerfil:
                     conf = float(mem_res["conf"])
                     fuente = mem_res.get("fuente", "memoria")
                     req_racha = 2
-                elif pix_res.get("perfil_sugerido") and pix_res.get("conf", 0.0) >= 0.78:
+                elif pix_res.get("perfil_sugerido") and pix_res.get("conf", 0.0) >= 0.70 and mem_res.get("conf", 0.0) < 0.72:
                     candidata_u = u_pix or pix_res.get("unidad")
                     conf = float(pix_res["conf"])
                     fuente = pix_res.get("fuente", "pantalla")
@@ -3480,7 +3738,7 @@ class AutoDetectorPerfil:
             if not candidata_u or not perfil_obj:
                 return None
 
-            self.ultima_unidad = UNIDADES_PATAPON.get(candidata_u, {}).get("nombre", candidata_u.capitalize())
+            self.ultima_unidad = UNIDADES_PATAPON.get(candidata_u, {}).get("nombre", str(candidata_u))
             self.ultima_fuente = fuente
             self.ultima_conf = conf
 
@@ -3995,6 +4253,15 @@ class Farmer:
         self.on_golpe = None
         self.pad = None
         self.pad_mapa = None
+        self.modo_mando = "xbox"
+        self.aislar_mando_juego = True
+        self._pausa_por_juego = False
+        self._pad_lock = threading.Lock()
+        self._t_ult_aviso_ventana = 0.0
+        self._t_ult_check_juego = 0.0
+        self._detectar_otro_juego_fn = detectar_otro_juego_en_foco
+        self._buscar_ppsspp_fn = buscar_ppsspp_info
+        self._enviar_tecla_fn = enviar_tecla_ventana
         self._idx_log = 0
         self.aguante_hist = []
         self._perdido_marcado = False
@@ -4101,44 +4368,144 @@ class Farmer:
             raise RuntimeError("Falta la librería 'keyboard'. Ejecuta crear_exe.bat o pip install keyboard.")
         self.kb = keyboard
 
-    def _crear_golpe(self):
-        if self.dry_run:
-            return lambda n: None
-        if not WIN:
-            raise RuntimeError("El mando virtual solo funciona en Windows (usa --dry-run para probar el ritmo).")
-        self.cargar_teclado()
-        try:
-            import vgamepad as vg
-        except ImportError:
-            raise RuntimeError("Falta 'vgamepad'. Ejecuta crear_exe.bat (y verifica el driver ViGEmBus).")
-        except Exception as e:
-            msg = str(e)
-            if "ViGEmClient.dll" in msg or "frozen" in msg:
-                raise RuntimeError(
-                    "Falta ViGEmClient.dll dentro del .exe. Vuelve a compilar con el crear_exe.bat actualizado "
-                    "(--collect-all vgamepad) o abre AutoFarm_Patapon.pyw."
-                )
-            raise RuntimeError(f"No se pudo cargar 'vgamepad': {e}")
-        if self.pad is None:
+    def desconectar_pad(self):
+        """Suelta botones y desconecta el mando virtual Xbox para no interferir con otros juegos."""
+        with self._pad_lock:
+            pad = self.pad
+            self.pad = None
+            self.pad_mapa = None
+        if pad is not None:
             try:
-                self.pad = vg.VX360Gamepad()
+                pad.reset()
+                pad.update()
+            except Exception:
+                pass
+            del pad
+
+    def _asegurar_pad(self):
+        with self._pad_lock:
+            if self.pad is not None and self.pad_mapa:
+                return self.pad, self.pad_mapa
+            try:
+                import vgamepad as vg
+            except ImportError:
+                raise RuntimeError("Falta 'vgamepad'. Ejecuta crear_exe.bat (y verifica el driver ViGEmBus).")
+            except Exception as e:
+                msg = str(e)
+                if "ViGEmClient.dll" in msg or "frozen" in msg:
+                    raise RuntimeError(
+                        "Falta ViGEmClient.dll dentro del .exe. Vuelve a compilar con el crear_exe.bat actualizado "
+                        "(--collect-all vgamepad) o abre AutoFarm_Patapon.pyw."
+                    )
+                raise RuntimeError(f"No se pudo cargar 'vgamepad': {e}")
+            try:
+                pad = vg.VX360Gamepad()
             except Exception as e:
                 raise RuntimeError(f"No se pudo crear el mando virtual: {e}. ¿Está instalado el driver ViGEmBus?")
-            self.pad_mapa = {
+            mapa = {
                 "X": vg.XUSB_BUTTON.XUSB_GAMEPAD_X,
                 "B": vg.XUSB_BUTTON.XUSB_GAMEPAD_B,
                 "Y": vg.XUSB_BUTTON.XUSB_GAMEPAD_Y,
                 "A": vg.XUSB_BUTTON.XUSB_GAMEPAD_A,
             }
+            self.pad = pad
+            self.pad_mapa = mapa
+            return pad, mapa
+
+    def configurar_mando(self, modo_mando=None, aislar_mando_juego=None):
+        if modo_mando is not None:
+            self.modo_mando = "ventana" if str(modo_mando).strip().lower() == "ventana" else "xbox"
+        if aislar_mando_juego is not None:
+            self.aislar_mando_juego = bool(aislar_mando_juego)
+        if self.modo_mando == "ventana":
+            self.desconectar_pad()
+            if self._pausa_por_juego and self.pausado:
+                self._pausa_por_juego = False
+                self.pausado = False
+                self.reanudar_cronometro()
+                self._idx_log = len(self.desvios)
+                self.estado = "farmeando"
+                self.log(">>> Modo 'Solo ventana PPSSPP' activo: mando Xbox desconectado y ritmo reanudado.")
+        elif not self.aislar_mando_juego and self._pausa_por_juego and self.pausado:
+            self._pausa_por_juego = False
+            self.pausado = False
+            self.reanudar_cronometro()
+            self._idx_log = len(self.desvios)
+            self.estado = "farmeando"
+            self.log(">>> Aislamiento desactivado: reanudando mando Xbox.")
+
+    def _verificar_aislamiento_juego(self, ahora=None):
+        """En modo Xbox, desconecta temporalmente el mando virtual si enfocas otro juego."""
+        if self.dry_run or self.modo_mando != "xbox" or not self.aislar_mando_juego:
+            return
+        if ahora is None:
+            ahora = time.monotonic()
+        if ahora - self._t_ult_check_juego < 0.45:
+            return
+        self._t_ult_check_juego = ahora
+        otro, exe_j, tit_j = self._detectar_otro_juego_fn()
+        if otro is True and not self.pausado:
+            self.pausado = True
+            self._pausa_por_juego = True
+            self.desconectar_pad()
+            self.pausar_cronometro()
+            self._limpiar_sensores_habilidad()
+            self.estado = "en pausa (otro juego)"
+            desc = exe_j or (tit_j[:28] if tit_j else "otro juego")
+            self.log(f">>> Mando Xbox liberado temporalmente ({desc} en primer plano). Se reanudará al volver.")
+        elif (otro is False) and self.pausado and self._pausa_por_juego:
+            _, _, minz = self._buscar_ppsspp_fn()
+            if minz:
+                return
+            self._pausa_por_juego = False
+            self.pausado = False
+            self.reanudar_cronometro()
+            self._idx_log = len(self.desvios)
+            self.estado = "farmeando"
+            self.log(">>> Volviste de otro juego: mando Xbox reconectado y ritmo reanudado.")
+
+    def _crear_golpe(self):
+        if self.dry_run:
+            return lambda n: None
+        if self.modo_mando != "ventana":
+            if not WIN:
+                raise RuntimeError("El mando virtual solo funciona en Windows (usa --dry-run para probar el ritmo).")
+            self.cargar_teclado()
+            self._asegurar_pad()
+        else:
+            self.desconectar_pad()
 
         def golpe(n):
             mantener = self.mantener_efectivo_s()
-            b = self.pad_mapa[BOTONES[n]]
-            self.pad.press_button(button=b)
-            self.pad.update()
+            if self.modo_mando == "ventana":
+                hwnd, _, minimizada = self._buscar_ppsspp_fn()
+                if not hwnd or minimizada:
+                    ahora_av = time.monotonic()
+                    if ahora_av - self._t_ult_aviso_ventana >= 10.0:
+                        self._t_ult_aviso_ventana = ahora_av
+                        self.log(
+                            "! Modo 'Solo ventana PPSSPP': PPSSPP está minimizado; restaura la ventana para enviar teclas."
+                            if hwnd else "! Modo 'Solo ventana PPSSPP': abre PPSSPP para enviar los tambores."
+                        )
+                    return
+                tecla = self.teclas.get(n, TECLAS[n])
+                self._enviar_tecla_fn(hwnd, tecla, mantener)
+                return
+            if not WIN:
+                raise RuntimeError("El mando virtual solo funciona en Windows.")
+            pad, mapa = self._asegurar_pad()
+            b = mapa[BOTONES[n]]
+            with self._pad_lock:
+                if self.pad is not pad:
+                    return
+                pad.press_button(button=b)
+                pad.update()
             time.sleep(mantener)
-            self.pad.release_button(button=b)
-            self.pad.update()
+            with self._pad_lock:
+                if self.pad is not pad:
+                    return
+                pad.release_button(button=b)
+                pad.update()
         return golpe
 
     def primer_golpe(self):
@@ -4159,6 +4526,9 @@ class Farmer:
         self.stop.clear()
         self.go.clear()
         self.pausado = False
+        self._pausa_por_juego = False
+        self._t_ult_check_juego = 0.0
+        self._t_ult_aviso_ventana = 0.0
         self.comandos_hechos = 0
         self.slot_cola_idx = 0
         self.habilidades_subidas = 0
@@ -4197,12 +4567,22 @@ class Farmer:
                 self.audio = a
                 self.audio_estado = "buscando compás..."
                 self.log(f">>> Audio WASAPI conectado: {a.dispositivo_nombre} ({a.tasa} Hz, {a.canales} ch).")
-        if self.ia_activa:
-            self.ia.aplicar_memoria_inicial(self)
-        if (self.ia_activa or self.detectar_habilidad) and WIN and not self.dry_run:
-            self.vision.iniciar(beat_fn=lambda: self.tiempo_actual)
-        self.hilo = threading.Thread(target=self._run, args=(golpe,), daemon=True)
-        self.hilo.start()
+        try:
+            if self.ia_activa:
+                self.ia.aplicar_memoria_inicial(self)
+            if (self.ia_activa or self.detectar_habilidad) and WIN and not self.dry_run:
+                self.vision.iniciar(beat_fn=lambda: self.tiempo_actual)
+            self.hilo = threading.Thread(target=self._run, args=(golpe,), daemon=True)
+            self.hilo.start()
+        except Exception:
+            if self.vision.activo:
+                self.vision.detener()
+            if self.audio is not None:
+                self.audio.detener()
+                self.audio = None
+            self.desconectar_pad()
+            self.detener_cronometro()
+            raise
 
     def _limpiar_sensores_habilidad(self):
         if self.audio is not None:
@@ -4493,6 +4873,8 @@ class Farmer:
     def detener(self):
         self.stop.set()
         self.go.set()
+        self._pausa_por_juego = False
+        self.desconectar_pad()
         # Forzar guardado de memoria IA al parar
         try:
             self.ia.forzar_guardado()
@@ -4526,8 +4908,7 @@ class Farmer:
             self.notificador.cerrar()
         except Exception:
             pass
-        self.pad = None
-        self.pad_mapa = None
+        self.desconectar_pad()
 
     def alternar_pausa(self):
         if not self.activo():
@@ -4535,24 +4916,35 @@ class Farmer:
         if self.estado.startswith(("esperando", "tocando")):
             self.go.set()
             return
+        self._pausa_por_juego = False
         self.pausado = not self.pausado
         self.estado = "en pausa" if self.pausado else "farmeando"
         if self.pausado:
+            self.desconectar_pad()
             self.pausar_cronometro()
         else:
             self.reanudar_cronometro()
         self._limpiar_sensores_habilidad()
         if not self.pausado:
             self._idx_log = len(self.desvios)
-        self.log(">>> EN PAUSA (el ritmo se mantiene)" if self.pausado else ">>> REANUDADO")
+        if self.pausado and self.modo_mando == "xbox":
+            self.log(">>> EN PAUSA (mando Xbox desconectado; el ritmo se mantiene)")
+        else:
+            self.log(">>> EN PAUSA (el ritmo se mantiene)" if self.pausado else ">>> REANUDADO")
 
     def probar(self):
         golpe = self._crear_golpe()
-        self.log("Probando el mando virtual en PPSSPP: Pata, Pon, Chaka, Don (1 s entre cada uno)...")
-        for n in ("pata", "pon", "chaka", "don"):
-            golpe(n)
-            self.log(f"  {n.upper()} enviado")
-            time.sleep(1)
+        modo_txt = ("teclas directas a ventana PPSSPP (sin mando Xbox)"
+                    if self.modo_mando == "ventana" else "mando virtual Xbox 360 en PPSSPP")
+        self.log(f"Probando {modo_txt}: Pata, Pon, Chaka, Don (1 s entre cada uno)...")
+        try:
+            for n in ("pata", "pon", "chaka", "don"):
+                golpe(n)
+                self.log(f"  {n.upper()} enviado")
+                time.sleep(1)
+        finally:
+            if not self.activo():
+                self.desconectar_pad()
 
     def _io_worker(self):
         while True:
@@ -5144,8 +5536,9 @@ class Farmer:
                 esperar_hasta(obj_real, self.stop)
                 if self.stop.is_set():
                     break
+                self._verificar_aislamiento_juego()
                 if self.pausado:
-                    self.estado = "en pausa"
+                    self.estado = "en pausa (otro juego)" if self._pausa_por_juego else "en pausa"
                     tiempo = (tiempo + 1) % self.tiempos_por_ciclo
                     objetivo += p_actual
                     continue
@@ -5170,13 +5563,15 @@ class Farmer:
                     golpe(nombre)
                     self.golpes_buf.append((time.time(), nombre, round(desvio, 2), round(self.fase_ms, 1), self.bpm, self.velocidad))
                 elif tiempo == 5 and WIN and not self.dry_run:
-                    hwnd, _, minimizada = buscar_ppsspp_info()
+                    hwnd, _, minimizada = self._buscar_ppsspp_fn()
                     if hwnd and minimizada:
                         self.pausado = True
+                        self._pausa_por_juego = False
+                        self.desconectar_pad()
                         self.pausar_cronometro()
                         self.estado = "en pausa"
                         self.log("!!! PPSSPP está MINIMIZADO: el emulador pierde el ritmo al minimizarse. "
-                                 "Pausé el auto-farm. Restaura la ventana y reanuda o vuelve a empezar.")
+                                 "Pausé el auto-farm y liberé el mando. Restaura la ventana y reanuda o vuelve a empezar.")
 
                 tiempo += 1
                 if tiempo >= self.tiempos_por_ciclo:
@@ -5245,6 +5640,8 @@ class Farmer:
         except Exception as e:
             self.log(f"ERROR: {e}")
         finally:
+            self._pausa_por_juego = False
+            self.desconectar_pad()
             self.detener_cronometro()
             self.estado = "parado"
             if self.vision.activo:
@@ -5299,6 +5696,10 @@ def cli(argv):
     ap.add_argument("--sin-updates", action="store_true", help="desactiva la comprobación automática de actualizaciones en GitHub")
     ap.add_argument("--accion-habilidad", choices=["pausar", "siguiente", "detener", "avisar"], default="pausar",
                     help="qué hacer al detectar subida de habilidad (default: pausar)")
+    ap.add_argument("--modo-mando", choices=["xbox", "ventana"], default="xbox",
+                    help="xbox (ViGEmBus) o ventana (teclas directas a PPSSPP sin mando virtual)")
+    ap.add_argument("--sin-aislar-juego", action="store_true",
+                    help="no pausar ni desconectar el mando Xbox al abrir otro juego")
     ap.add_argument("--probar", action="store_true")
     ap.add_argument("--probar-audio", action="store_true")
     ap.add_argument("--dry-run", action="store_true")
@@ -5331,6 +5732,7 @@ def cli(argv):
         f.secuencia = [f.slots_cola[0]]
     f.dry_run = a.dry_run
     f.teclas = {k: getattr(a, f"tecla_{k}") for k in TECLAS}
+    f.configurar_mando(a.modo_mando, not a.sin_aislar_juego)
     try:
         if a.probar:
             time.sleep(2)
@@ -6355,6 +6757,98 @@ def gui(dry_run=False):
     )
     bt_sim_hab.pack(side="right")
 
+    MODO_MANDO_OPCIONES = [
+        ("Mando Xbox (ViGEmBus · 2.º plano)", "xbox"),
+        ("Solo ventana PPSSPP (teclas · cero mando)", "ventana"),
+    ]
+    MODO_LABEL_A_CLAVE = dict(MODO_MANDO_OPCIONES)
+    MODO_CLAVE_A_LABEL = {k: lbl_m for lbl_m, k in MODO_MANDO_OPCIONES}
+    var_modo_mando = tk.StringVar(value=MODO_MANDO_OPCIONES[0][0])
+    var_aislar_juego = tk.BooleanVar(value=True)
+    _mando_cfg_listo = [False]
+
+    box_mando = tk.Frame(p5, bg=TARJETA_CLARA, highlightthickness=1, highlightbackground="#cbb47d", bd=0)
+    box_mando.pack(fill="x", pady=(0, 5))
+
+    row_mando_top = tk.Frame(box_mando, bg=TARJETA_CLARA)
+    row_mando_top.pack(fill="x", padx=8, pady=(5, 3))
+    lbl_mando_tit = tk.Label(row_mando_top, text="Control PPSSPP:", bg=TARJETA_CLARA, fg=TINTA, font=F_MINI)
+    lbl_mando_tit.pack(side="left", padx=(0, 6))
+    cb_modo_mando = ttk.Combobox(
+        row_mando_top, textvariable=var_modo_mando,
+        values=[lbl_m for lbl_m, _ in MODO_MANDO_OPCIONES],
+        state="readonly", width=28, style="Patapon.TCombobox", font=F_MINI
+    )
+    cb_modo_mando.pack(side="left", fill="x", expand=True)
+
+    row_mando_ais = tk.Frame(box_mando, bg=TARJETA_CLARA, cursor="hand2")
+    row_mando_ais.pack(fill="x", padx=8, pady=(0, 5))
+    cv_ais_chk = tk.Canvas(row_mando_ais, width=15, height=15, bg=TARJETA_CLARA, highlightthickness=0, cursor="hand2")
+    cv_ais_chk.pack(side="left", padx=(0, 6), pady=1)
+    lbl_ais_chk = tk.Label(
+        row_mando_ais, text="Pausar y liberar mando Xbox si juego otra cosa",
+        bg=TARJETA_CLARA, fg=TINTA, font=F_MINI, anchor="w", justify="left", cursor="hand2"
+    )
+    lbl_ais_chk.pack(side="left", fill="x", expand=True)
+
+    def _redibujar_ais_chk(*_):
+        cv_ais_chk.delete("all")
+        es_xbox = MODO_LABEL_A_CLAVE.get(var_modo_mando.get(), "xbox") == "xbox"
+        cur_ais = "hand2" if es_xbox else "arrow"
+        row_mando_ais.config(cursor=cur_ais)
+        cv_ais_chk.config(cursor=cur_ais)
+        lbl_ais_chk.config(cursor=cur_ais)
+        if not es_xbox:
+            round_rect(cv_ais_chk, 1, 1, 14, 14, r=3.5, fill="#e4d6b5", outline="#9c835c", width=1.1)
+            cv_ais_chk.create_line(3.5, 7.5, 6.5, 10.5, 11.5, 4.2, fill=VERDE, width=1.8, capstyle="round", joinstyle="round")
+            lbl_ais_chk.config(text="Sin mando Xbox: no interfiere con otros juegos", fg=VERDE)
+        elif bool(var_aislar_juego.get()):
+            round_rect(cv_ais_chk, 1, 1, 14, 14, r=3.5, fill=VERDE, outline="#254d18", width=1.1)
+            cv_ais_chk.create_line(3.5, 7.5, 6.5, 10.5, 11.5, 4.2, fill="white", width=1.8, capstyle="round", joinstyle="round")
+            lbl_ais_chk.config(text="Pausar y liberar mando Xbox si juego otra cosa", fg=TINTA)
+        else:
+            round_rect(cv_ais_chk, 1, 1, 14, 14, r=3.5, fill=CAMPO, outline="#8b6b45", width=1.1)
+            lbl_ais_chk.config(text="Pausar y liberar mando Xbox si juego otra cosa", fg=MARRON)
+
+    def _hover_mando(encima):
+        bg_h = "#fffdf4" if encima else TARJETA_CLARA
+        bd_h = DORADO if encima else "#cbb47d"
+        box_mando.config(bg=bg_h, highlightbackground=bd_h)
+        row_mando_top.config(bg=bg_h)
+        lbl_mando_tit.config(bg=bg_h)
+        row_mando_ais.config(bg=bg_h)
+        cv_ais_chk.config(bg=bg_h)
+        lbl_ais_chk.config(bg=bg_h)
+
+    for _w in (box_mando, row_mando_top, lbl_mando_tit, row_mando_ais, cv_ais_chk, lbl_ais_chk):
+        _w.bind("<Enter>", lambda _e: _hover_mando(True), add="+")
+        _w.bind("<Leave>", lambda _e: _hover_mando(False), add="+")
+
+    def actualizar_mando_cfg(*_, avisar=False, guardar=True):
+        modo_cl = MODO_LABEL_A_CLAVE.get(var_modo_mando.get(), "xbox")
+        aislar = bool(var_aislar_juego.get())
+        f.configurar_mando(modo_cl, aislar)
+        _redibujar_ais_chk()
+        if avisar:
+            if modo_cl == "ventana":
+                cola.put(">>> Control PPSSPP: modo ventana directa (teclas A/X/S/Z · sin mando Xbox).")
+            else:
+                cola.put(f">>> Control PPSSPP: mando Xbox ViGEmBus (aislar otros juegos: {'sí' if aislar else 'no'}).")
+        if guardar and _mando_cfg_listo[0]:
+            guardar_config(False)
+
+    def _pulsar_ais_chk(_ev=None):
+        if MODO_LABEL_A_CLAVE.get(var_modo_mando.get(), "xbox") != "xbox":
+            return
+        var_aislar_juego.set(not bool(var_aislar_juego.get()))
+        actualizar_mando_cfg(avisar=True)
+
+    var_aislar_juego.trace_add("write", _redibujar_ais_chk)
+    cb_modo_mando.bind("<<ComboboxSelected>>", lambda _e: actualizar_mando_cfg(avisar=True))
+    for _w in (row_mando_ais, cv_ais_chk, lbl_ais_chk):
+        _w.bind("<Button-1>", _pulsar_ais_chk)
+    _redibujar_ais_chk()
+
     box_ia = tk.Frame(p5, bg=TARJETA_CLARA, highlightthickness=1, highlightbackground="#d9c592", bd=0)
     box_ia.pack(fill="x", pady=(2, 4))
     lbl_ia = tk.Label(box_ia, text="IA visual y memoria: esperando inicio (autofarm_ia_memoria.json)",
@@ -6441,6 +6935,10 @@ def gui(dry_run=False):
         f.detectar_habilidad = bool(var_hab.get())
         f.notif_windows = bool(var_notif_win.get())
         f.accion_habilidad = ACCION_LABEL_A_CLAVE.get(var_accion_hab.get(), "pausar")
+        f.configurar_mando(
+            MODO_LABEL_A_CLAVE.get(var_modo_mando.get(), "xbox"),
+            bool(var_aislar_juego.get()),
+        )
 
     def arrancar(inicio):
         if f.activo():
@@ -6456,6 +6954,7 @@ def gui(dry_run=False):
             cola.put(f"ERROR: {e}")
 
     def probar():
+        actualizar_mando_cfg(avisar=False, guardar=False)
         def tarea():
             try:
                 f.probar()
@@ -6549,6 +7048,8 @@ def gui(dry_run=False):
                    "notif_windows": bool(var_notif_win.get()),
                    "minimizar_bandeja": bool(var_min_bandeja.get()),
                    "accion_habilidad": ACCION_LABEL_A_CLAVE.get(var_accion_hab.get(), "pausar"),
+                   "modo_mando": MODO_LABEL_A_CLAVE.get(var_modo_mando.get(), "xbox"),
+                   "aislar_mando_juego": bool(var_aislar_juego.get()),
                    "buscar_actualizaciones": bool(cfg_updates[0]),
                    "auto_perfil": bool(var_auto_perfil.get()),
                    "perfil_activo": perfil_activo_estado[0],
@@ -7120,6 +7621,8 @@ def gui(dry_run=False):
             var_notif_win.set(bool(c.get("notif_windows", True)))
             var_min_bandeja.set(bool(c.get("minimizar_bandeja", True)))
             var_accion_hab.set(ACCION_CLAVE_A_LABEL.get(c.get("accion_habilidad", "pausar"), "Pausar y avisar"))
+            var_modo_mando.set(MODO_CLAVE_A_LABEL.get(str(c.get("modo_mando", "xbox")).strip().lower(), MODO_MANDO_OPCIONES[0][0]))
+            var_aislar_juego.set(bool(c.get("aislar_mando_juego", True)))
             cfg_updates[0] = bool(c.get("buscar_actualizaciones", True))
             repo_c = c.get("github_repo", "")
             cfg_updates[1] = repo_c.strip() if isinstance(repo_c, str) else ""
@@ -7129,6 +7632,7 @@ def gui(dry_run=False):
             f.sonido_fever = bool(var_sonido.get())
             f.notif_windows = bool(var_notif_win.get())
             actualizar_hab_cfg()
+            actualizar_mando_cfg(avisar=False, guardar=False)
             f.slots_cola = leer_slots_cola()
             sp_ncmd.delete(0, "end")
             sp_ncmd.insert(0, str(ncmd_v))
@@ -7245,18 +7749,19 @@ def gui(dry_run=False):
                     barra_ver.bind("<Button-1>", _abrir_url_actualizacion)
         except queue.Empty:
             pass
-        try:
-            while True:
-                dec = auto_perfil_q.get_nowait()
-                if isinstance(dec, dict) and dec.get("perfil") in perfiles_estado:
-                    if dec["perfil"] != perfil_activo_estado[0]:
-                        if aplicar_perfil_ui(dec["perfil"], manual=False):
-                            cola.put(
-                                f">>> Auto-perfil: detectado {dec['unidad']} ({dec['fuente']}, "
-                                f"conf {int(round(dec['conf'] * 100))}%) -> '{dec['perfil']}'."
-                            )
-        except queue.Empty:
-            pass
+        if not (f.activo() and f.estado.startswith(("esperando", "tocando"))):
+            try:
+                while True:
+                    dec = auto_perfil_q.get_nowait()
+                    if isinstance(dec, dict) and dec.get("perfil") in perfiles_estado:
+                        if dec["perfil"] != perfil_activo_estado[0]:
+                            if aplicar_perfil_ui(dec["perfil"], manual=False):
+                                cola.put(
+                                    f">>> Auto-perfil: detectado {dec['unidad']} ({dec['fuente']}, "
+                                    f"conf {int(round(dec['conf'] * 100))}%) -> '{dec['perfil']}'."
+                                )
+            except queue.Empty:
+                pass
         if not bool(var_auto_perfil.get()):
             ui_cfg("auto_perfil_lbl", lbl_perfil_autodet, text="Auto-detectar: desactivado", fg=MARRON)
         elif auto_detector.ultima_unidad:
@@ -7287,10 +7792,11 @@ def gui(dry_run=False):
             texto.config(state="disabled")
 
         hwnd, tit, minz = buscar_ppsspp_info()
+        suf_m = " · solo ventana" if f.modo_mando == "ventana" else ""
         if hwnd:
             ui_cfg("dot_ppsspp", lbl_dot_ppsspp, fg=ROJO if minz else VERDE)
             ui_cfg("ppsspp", lbl_ppsspp,
-                   text=f"Enlace PPSSPP: {tit[:36]}" + (" (MINIMIZADO)" if minz else ""),
+                   text=f"Enlace PPSSPP: {tit[:32]}{suf_m}" + (" (MINIMIZADO)" if minz else ""),
                    fg=ROJO if minz else VERDE)
         else:
             ui_cfg("dot_ppsspp", lbl_dot_ppsspp, fg=DORADO)
@@ -7329,7 +7835,7 @@ def gui(dry_run=False):
         else:
             ui_cfg("ind_vivo", ind_vivo, bg=ROJO)
             ui_cfg("vivo", lbl_vivo, text="En espera", fg=ROJO)
-        color = VERDE if f.estado == "farmeando" else (DORADO if (f.estado == "en pausa" or f.estado.startswith(("esperando", "tocando"))) else "#53341a")
+        color = VERDE if f.estado == "farmeando" else (DORADO if (f.estado.startswith("en pausa") or f.estado.startswith(("esperando", "tocando"))) else "#53341a")
         dot_col = "#7ee787" if f.estado == "farmeando" else ("#fff4d4" if color == DORADO else "#ffd27a")
         ui_cfg("barra_frm", barra_frm, bg=color)
         ui_cfg("barra_dot", barra_dot, bg=color, fg=dot_col)
@@ -7455,6 +7961,7 @@ def gui(dry_run=False):
     except RuntimeError as e:
         cola.put(f"AVISO: {e}")
     cargar_config()
+    _mando_cfg_listo[0] = True
     refrescar_primero()
     refrescar_auditoria(forzar=True)
     if not dry_run:
