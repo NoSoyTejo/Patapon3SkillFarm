@@ -5765,9 +5765,9 @@ def gui(dry_run=False):
     lbl_perfil_autodet = tk.Label(
         p0_info,
         text="Auto-detectar: vigilando PPSSPP (memoria y píxeles)",
-        bg=TARJETA_CLARA, fg="#6e4b28", font=F_MINI, anchor="w", justify="left", wraplength=355, padx=8, pady=(0, 4)
+        bg=TARJETA_CLARA, fg="#6e4b28", font=F_MINI, anchor="w", justify="left", wraplength=355, padx=8, pady=2
     )
-    lbl_perfil_autodet.pack(fill="x")
+    lbl_perfil_autodet.pack(fill="x", pady=(0, 4))
     tk.Checkbutton(
         p0,
         text="Auto-detectar unidad y cambiar perfil automáticamente",
