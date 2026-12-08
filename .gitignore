@@ -1,0 +1,41 @@
+# Dependencias y caché web (Node / Vite)
+node_modules/
+dist/
+dist-ssr/
+.vite/
+*.tsbuildinfo
+*.local
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+bun-debug.log*
+
+# Python y compilación del ejecutable (PyInstaller / Inno Setup)
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+*.egg-info/
+build/
+Output/
+*.spec
+*.exe
+
+# Configuración local, variables de entorno y logs de ejecución
+.env
+.env.local
+.env.*.local
+autofarm_config.json
+autofarm_ia_memoria.json
+error_autofarm.txt
+*.log
+*.csv
+
+# Herramientas locales, pruebas y sistema
+.playwright-cli/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
