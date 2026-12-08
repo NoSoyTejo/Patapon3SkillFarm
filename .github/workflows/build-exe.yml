@@ -1,28 +1,72 @@
-name: Compilar AutoFarm_Patapon.exe (Windows)
+name: Compilar y Publicar Release (Windows)
 
 on:
   push:
     branches: [ main, master ]
+    tags: [ 'v*' ]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Etiqueta de versión opcional (ej. v5.3; vacío = leer VERSION del código)'
+        required: false
+        default: ''
+      prerelease:
+        description: 'Marcar como pre-release'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
 
 jobs:
-  build-exe:
+  build-and-release:
+    name: Build .exe + Setup y publicar Release
     runs-on: windows-latest
     steps:
       - name: Descargar código
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Configurar Python 3.11
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
 
-      - name: Instalar dependencias
+      - name: Resolver versión y etiqueta de Release
+        id: meta
+        shell: pwsh
+        run: |
+          $rawPy = Get-Content -Raw -Encoding UTF8 "App_Windows/autofarm_patapon.py"
+          if ($rawPy -match 'VERSION\s*=\s*"([^"]+)"') {
+            $codeVer = $Matches[1].Trim()
+          } else {
+            $codeVer = "5.3"
+          }
+
+          $inputTag = "${{ github.event.inputs.tag }}".Trim()
+          if ("${{ github.ref_type }}" -eq "tag") {
+            $tag = "${{ github.ref_name }}".Trim()
+          } elseif ($inputTag) {
+            $tag = $inputTag
+          } else {
+            $tag = "v$codeVer"
+          }
+
+          $appVer = $tag.TrimStart('v', 'V')
+          "code_ver=$codeVer" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "app_ver=$appVer" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Release objetivo: $tag (AppVersion=$appVer)"
+
+      - name: Instalar dependencias Python
         run: |
           python -m pip install --upgrade pip
-          python -m pip install --upgrade keyboard vgamepad pyaudiowpatch pywin32 pyinstaller
+          python -m pip install -r App_Windows/requirements.txt
+          python -m pip install --upgrade pyinstaller
 
-      - name: Compilar AutoFarm_Patapon.exe único
+      - name: Compilar AutoFarm_Patapon.exe (portable)
         shell: cmd
         working-directory: App_Windows
         run: |
@@ -30,9 +74,115 @@ jobs:
           set "VG_X64=--add-binary %VG_DIR%\win\vigem\client\x64\ViGEmClient.dll;vgamepad\win\vigem\client\x64"
           set "VG_X86=--add-binary %VG_DIR%\win\vigem\client\x86\ViGEmClient.dll;vgamepad\win\vigem\client\x86"
           python -m PyInstaller --noconfirm --clean --onefile --windowed --optimize 2 --icon patapon_icon.ico --add-data "patapon_icon.ico;." --collect-all vgamepad --collect-binaries vgamepad --collect-all pywin32 --collect-all pyaudiowpatch --hidden-import keyboard --exclude-module matplotlib --exclude-module numpy --exclude-module pandas --exclude-module scipy --exclude-module PIL --exclude-module PyQt5 --exclude-module PySide6 --exclude-module IPython --exclude-module pytest %VG_X64% %VG_X86% --name AutoFarm_Patapon autofarm_patapon.py
+          copy /Y "dist\AutoFarm_Patapon.exe" ".\AutoFarm_Patapon.exe"
 
-      - name: Subir AutoFarm_Patapon.exe listo para usar
+      - name: Compilar Setup_AutoFarm_Patapon3 con Inno Setup 6
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            $iscc = "${env:ProgramFiles}\Inno Setup 6\ISCC.exe"
+          }
+          if (-not (Test-Path $iscc)) {
+            $cmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+            if ($cmd) { $iscc = $cmd.Source }
+          }
+          if (-not (Test-Path $iscc)) {
+            Write-Host "Inno Setup 6 no detectado en el runner; instalando vía Chocolatey..."
+            choco install innosetup -y --no-progress
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          }
+          if (-not (Test-Path $iscc)) {
+            throw "No se pudo encontrar ISCC.exe de Inno Setup 6."
+          }
+          $appVer = "${{ steps.meta.outputs.app_ver }}"
+          & $iscc "/DMyAppVersion=$appVer" "App_Windows\Instalador_Patapon.iss"
+          if ($LASTEXITCODE -ne 0) {
+            throw "Inno Setup falló con código $LASTEXITCODE"
+          }
+          $setupPath = "App_Windows\Output\Setup_AutoFarm_Patapon3_v$appVer.exe"
+          if (-not (Test-Path $setupPath)) {
+            throw "No se encontró el instalador generado en $setupPath"
+          }
+          Write-Host "Instalador generado: $setupPath"
+
+      - name: Preparar notas de Release (What's New)
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $appVer = "${{ steps.meta.outputs.app_ver }}"
+          $setupName = "Setup_AutoFarm_Patapon3_v$appVer.exe"
+          $notesFile = Join-Path $env:RUNNER_TEMP "release_notes.md"
+
+          $sec = ""
+          if (Test-Path "CHANGELOG.md") {
+            $cl = Get-Content -Raw -Encoding UTF8 "CHANGELOG.md"
+            $pat = "(?ms)^##\s+" + [regex]::Escape($tag) + "\s*\r?\n(.*?)(?=^##\s+|\z)"
+            if ($cl -match $pat) {
+              $sec = $Matches[1].Trim()
+            }
+          }
+
+          if (-not $sec) {
+            $commits = git log -n 10 --pretty=format:"- %s (%h)"
+            $sec = "### What's New`n`n" + ($commits -join "`n")
+          }
+
+          $installNote = @(
+            ""
+            "### Instalación rápida (Windows)"
+            ""
+            "1. Descarga ``$setupName`` (instalador recomendado) o ``AutoFarm_Patapon.exe`` (portable) desde **Assets** abajo."
+            "2. Si usas el mando virtual Xbox, instala [ViGEmBus](https://github.com/nefarius/ViGEmBus/releases/latest) una sola vez (en modo **Solo ventana PPSSPP** no requiere driver)."
+            "3. Abre **PPSSPP** con Patapon 3 DXD, lanza **Auto-farm Patapon 3 DXD** y pulsa **¡EMPEZAR!**."
+          ) -join "`n"
+
+          ($sec.TrimEnd() + "`n" + $installNote) | Set-Content -Path $notesFile -Encoding UTF8
+          Get-Content -Path $notesFile
+
+      - name: Subir artefactos de compilación (Actions)
         uses: actions/upload-artifact@v4
         with:
           name: AutoFarm_Patapon_EXE
-          path: App_Windows/dist/AutoFarm_Patapon.exe
+          path: |
+            App_Windows/AutoFarm_Patapon.exe
+            App_Windows/Output/Setup_AutoFarm_Patapon3_v*.exe
+          retention-days: 30
+
+      - name: Publicar o actualizar GitHub Release (Latest)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $appVer = "${{ steps.meta.outputs.app_ver }}"
+          $setupExe = "App_Windows/Output/Setup_AutoFarm_Patapon3_v$appVer.exe"
+          $portExe = "App_Windows/AutoFarm_Patapon.exe"
+          $notesFile = Join-Path $env:RUNNER_TEMP "release_notes.md"
+          $title = "Auto-farm Patapon 3 DXD $tag"
+          $isPre = "${{ inputs.prerelease }}" -eq "true"
+
+          if ("${{ github.ref_type }}" -ne "tag") {
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -f "$tag" "${{ github.sha }}"
+            git push origin "refs/tags/$tag" --force
+          }
+
+          $exists = $false
+          gh release view "$tag" --repo "${{ github.repository }}" *> $null
+          if ($LASTEXITCODE -eq 0) { $exists = $true }
+
+          if ($exists) {
+            gh release upload "$tag" "$setupExe" "$portExe" --repo "${{ github.repository }}" --clobber
+            $editArgs = @("release", "edit", "$tag", "--repo", "${{ github.repository }}", "--title", "$title", "--notes-file", "$notesFile")
+            if (-not $isPre) { $editArgs += "--latest" }
+            & gh @editArgs
+          } else {
+            $createArgs = @("release", "create", "$tag", "$setupExe", "$portExe", "--repo", "${{ github.repository }}", "--title", "$title", "--notes-file", "$notesFile", "--target", "${{ github.sha }}")
+            if ($isPre) { $createArgs += "--prerelease" } else { $createArgs += "--latest" }
+            & gh @createArgs
+          }
+          if ($LASTEXITCODE -ne 0) {
+            throw "Error al publicar GitHub Release $tag"
+          }

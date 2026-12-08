@@ -4,7 +4,9 @@
 ; y tener instalado Inno Setup 6 (https://jrsoftware.org/isdl.php).
 
 #define MyAppName "Auto-farm Patapon 3 DXD"
-#define MyAppVersion "5.3"
+#ifndef MyAppVersion
+  #define MyAppVersion "5.3"
+#endif
 #define MyAppExeName "AutoFarm_Patapon.exe"
 
 [Setup]
@@ -17,7 +19,7 @@ DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir=Output
-OutputBaseFilename=Setup_AutoFarm_Patapon3_v5.3
+OutputBaseFilename=Setup_AutoFarm_Patapon3_v{#MyAppVersion}
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
