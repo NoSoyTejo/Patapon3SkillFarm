@@ -66,6 +66,18 @@ jobs:
           python -m pip install -r App_Windows/requirements.txt
           python -m pip install --upgrade pyinstaller
 
+      - name: Configurar repositorio origen para auto-actualización
+        shell: pwsh
+        run: |
+          $repo = "${{ github.repository }}".Trim()
+          if ($repo) {
+            $pyFile = "App_Windows/autofarm_patapon.py"
+            $raw = Get-Content -Raw -Encoding UTF8 $pyFile
+            $updated = $raw -replace 'GITHUB_REPO_DEFAULT\s*=\s*"[^"]+"', ('GITHUB_REPO_DEFAULT = "' + $repo + '"')
+            [System.IO.File]::WriteAllText((Resolve-Path $pyFile), $updated, (New-Object System.Text.UTF8Encoding($false)))
+            Write-Host "GITHUB_REPO_DEFAULT configurado en build: $repo"
+          }
+
       - name: Compilar AutoFarm_Patapon.exe (portable)
         shell: cmd
         working-directory: App_Windows

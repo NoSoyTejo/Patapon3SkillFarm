@@ -23,14 +23,18 @@ import math
 import os
 import queue
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unicodedata
 import urllib.error
+import urllib.parse
 import urllib.request
 import webbrowser
+import zipfile
 from xml.sax.saxutils import escape as _xml_escape
 
 VERSION = "5.3"
@@ -2215,6 +2219,84 @@ def resolver_repo_github(repo_cfg=None, inicio_dir=None):
     return GITHUB_REPO_DEFAULT
 
 
+_HOSTS_ACTUALIZACION_PERMITIDOS = (
+    "github.com",
+    "api.github.com",
+    "objects.githubusercontent.com",
+    "github-releases.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+    "codeload.github.com",
+)
+
+
+def _url_actualizacion_segura(url):
+    """Valida que la URL sea HTTPS y pertenezca a dominios oficiales de GitHub."""
+    u = str(url or "").strip()
+    if not u:
+        return False
+    try:
+        parsed = urllib.parse.urlparse(u)
+    except Exception:
+        return False
+    if parsed.scheme.lower() != "https" or not parsed.hostname:
+        return False
+    host = parsed.hostname.lower()
+    return any(host == h or host.endswith("." + h) for h in _HOSTS_ACTUALIZACION_PERMITIDOS)
+
+
+def seleccionar_assets_release(data, repo_res=""):
+    """Extrae URLs seguras de instalador Setup, ejecutable portable y ZIP de la Release."""
+    setup_url = ""
+    setup_nombre = ""
+    setup_size = 0
+    exe_url = ""
+    exe_nombre = ""
+    exe_size = 0
+    zip_url = ""
+
+    assets = data.get("assets") if isinstance(data, dict) else None
+    if isinstance(assets, list):
+        for asset in assets:
+            if not isinstance(asset, dict):
+                continue
+            nombre = os.path.basename(str(asset.get("name") or "").strip())
+            url_d = str(asset.get("browser_download_url") or "").strip()
+            try:
+                tam = max(0, int(asset.get("size") or 0))
+            except (TypeError, ValueError):
+                tam = 0
+            if not nombre or not _url_actualizacion_segura(url_d):
+                continue
+            low = nombre.lower()
+            if low.endswith(".exe"):
+                if "setup" in low or "instalador" in low or "installer" in low:
+                    if not setup_url:
+                        setup_url, setup_nombre, setup_size = url_d, nombre, tam
+                elif not exe_url:
+                    exe_url, exe_nombre, exe_size = url_d, nombre, tam
+            elif low.endswith(".zip") and not zip_url:
+                zip_url = url_d
+
+    zipball = str((data or {}).get("zipball_url") or "").strip()
+    if not zip_url and _url_actualizacion_segura(zipball):
+        zip_url = zipball
+    tag_s = str((data or {}).get("tag_name") or "").strip()
+    if not zip_url and repo_res and tag_s:
+        cand_zip = f"https://github.com/{repo_res}/archive/refs/tags/{tag_s}.zip"
+        if _url_actualizacion_segura(cand_zip):
+            zip_url = cand_zip
+
+    return {
+        "setup_url": setup_url,
+        "setup_nombre": setup_nombre,
+        "setup_size": setup_size,
+        "exe_url": exe_url,
+        "exe_nombre": exe_nombre,
+        "exe_size": exe_size,
+        "zip_url": zip_url,
+    }
+
+
 def buscar_actualizacion_github(version_actual=VERSION, repo=None, timeout=4.0, opener=None):
     """Consulta GitHub Releases (/releases/latest) y devuelve info si hay nueva versión."""
     repo_res = resolver_repo_github(repo)
@@ -2243,10 +2325,12 @@ def buscar_actualizacion_github(version_actual=VERSION, repo=None, timeout=4.0, 
     ver_remota = tag[1:] if tag[:1].lower() == "v" else tag
     url_fallback = f"https://github.com/{repo_res}/releases/latest"
     html_url = str(data.get("html_url") or url_fallback).strip()
-    if not html_url.startswith(("https://", "http://")):
+    if not _url_actualizacion_segura(html_url):
         html_url = url_fallback
     nombre = str(data.get("name") or tag).strip()
-    return {
+    notas = str(data.get("body") or "").strip()
+    assets_info = seleccionar_assets_release(data, repo_res=repo_res)
+    res = {
         "hay_nueva": True,
         "version": ver_remota,
         "tag": tag,
@@ -2254,7 +2338,306 @@ def buscar_actualizacion_github(version_actual=VERSION, repo=None, timeout=4.0, 
         "url": html_url,
         "nombre": nombre,
         "repo": repo_res,
+        "notas": notas,
     }
+    res.update(assets_info)
+    return res
+
+
+def _detectar_raiz_git_actual(inicio_dir=None):
+    """Devuelve la raíz del repositorio Git si la app corre desde código clonado con .git."""
+    cur = os.path.abspath(inicio_dir or base_dir())
+    for _ in range(4):
+        if os.path.isdir(os.path.join(cur, ".git")):
+            return cur
+        padre = os.path.dirname(cur)
+        if padre == cur:
+            break
+        cur = padre
+    return None
+
+
+def planificar_estrategia_actualizacion(info, frozen=None, tiene_unins=None, tiene_git=None):
+    """Determina la estrategia óptima de auto-instalación según cómo se ejecuta la aplicación."""
+    if not isinstance(info, dict):
+        return "manual", "", ""
+    es_frozen = bool(getattr(sys, "frozen", False)) if frozen is None else bool(frozen)
+    dir_app = base_dir()
+    if tiene_unins is None:
+        tiene_unins = any(
+            os.path.isfile(os.path.join(dir_app, fn))
+            for fn in ("unins000.exe", "unins001.exe")
+        )
+    if tiene_git is None:
+        tiene_git = bool(_detectar_raiz_git_actual(dir_app))
+
+    setup_url = info.get("setup_url") or ""
+    setup_nom = info.get("setup_nombre") or f"Setup_AutoFarm_Patapon3_v{info.get('version', 'latest')}.exe"
+    exe_url = info.get("exe_url") or ""
+    exe_nom = info.get("exe_nombre") or "AutoFarm_Patapon.exe"
+    zip_url = info.get("zip_url") or ""
+
+    if es_frozen:
+        if tiene_unins and _url_actualizacion_segura(setup_url):
+            return "setup", setup_url, setup_nom
+        if _url_actualizacion_segura(exe_url):
+            return "exe_portable", exe_url, exe_nom
+        if _url_actualizacion_segura(setup_url):
+            return "setup", setup_url, setup_nom
+    else:
+        if tiene_git:
+            return "git_pull", info.get("repo") or "", ""
+        if _url_actualizacion_segura(zip_url):
+            return "source_zip", zip_url, f"AutoFarm_Patapon3_{info.get('tag', 'latest')}.zip"
+        if WIN and _url_actualizacion_segura(setup_url):
+            return "setup", setup_url, setup_nom
+
+    return "manual", str(info.get("url") or ""), ""
+
+
+def descargar_archivo_actualizacion(url, destino, timeout=45.0, opener=None, progreso_fn=None):
+    """Descarga un archivo de Release validando HTTPS y reportando progreso en bytes."""
+    if not _url_actualizacion_segura(url):
+        raise ValueError("URL de actualización no permitida (solo enlaces HTTPS oficiales de GitHub).")
+    req = urllib.request.Request(
+        url,
+        headers={"User-Agent": f"AutoFarm-Patapon3/{VERSION}"},
+    )
+    abrir = opener or urllib.request.urlopen
+    os.makedirs(os.path.dirname(os.path.abspath(destino)), exist_ok=True)
+    descargado = 0
+    with abrir(req, timeout=timeout) as resp:
+        try:
+            total = int(resp.headers.get("Content-Length") or 0)
+        except Exception:
+            total = 0
+        with open(destino, "wb") as out:
+            while True:
+                bloque = resp.read(65536)
+                if not bloque:
+                    break
+                out.write(bloque)
+                descargado += len(bloque)
+                if callable(progreso_fn):
+                    try:
+                        progreso_fn(descargado, total)
+                    except Exception:
+                        pass
+    return descargado
+
+
+def _validar_cabecera_pe_exe(ruta_exe, min_bytes=65536):
+    try:
+        if not os.path.isfile(ruta_exe) or os.path.getsize(ruta_exe) < int(min_bytes):
+            return False
+        with open(ruta_exe, "rb") as fh:
+            return fh.read(2) == b"MZ"
+    except OSError:
+        return False
+
+
+def _ps_quote(texto):
+    return "'" + str(texto or "").replace("'", "''") + "'"
+
+
+def _lanzar_script_reemplazo_windows(script_ps, work_dir=None):
+    """Ejecuta un script PowerShell independiente sin ventana para aplicar la actualización tras cerrar."""
+    flags = 0x08000000 | 0x00000008  # CREATE_NO_WINDOW | DETACHED_PROCESS
+    fd, ruta_ps1 = tempfile.mkstemp(prefix="autofarm_upd_", suffix=".ps1")
+    with os.fdopen(fd, "w", encoding="utf-8-sig") as fh:
+        fh.write(script_ps)
+    subprocess.Popen(
+        ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ruta_ps1],
+        cwd=work_dir or tempfile.gettempdir(),
+        creationflags=flags,
+        close_fds=True,
+    )
+    return ruta_ps1
+
+
+def _extraer_zip_actualizacion(ruta_zip, destino_app_dir):
+    """Extrae App_Windows (o raíz equivalente) de un ZIP de GitHub preservando JSON de usuario."""
+    preservar = {"autofarm_config.json", "autofarm_ia_memoria.json", "registro_autofarm.csv", "golpes_autofarm.csv"}
+    conservar = {}
+    for fn in preservar:
+        p = os.path.join(destino_app_dir, fn)
+        if os.path.isfile(p):
+            try:
+                with open(p, "rb") as fh:
+                    conservar[fn] = fh.read()
+            except OSError:
+                pass
+
+    os.makedirs(destino_app_dir, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="autofarm_zip_") as tmp_ext:
+        tmp_abs = os.path.abspath(tmp_ext)
+        with zipfile.ZipFile(ruta_zip, "r") as zf:
+            for miembro in zf.infolist():
+                if miembro.is_dir():
+                    continue
+                rel = os.path.normpath(miembro.filename).lstrip("\\/")
+                if not rel or rel.startswith("..") or os.path.isabs(rel):
+                    continue
+                dest_m = os.path.abspath(os.path.join(tmp_abs, rel))
+                if not dest_m.startswith(tmp_abs + os.sep) and dest_m != tmp_abs:
+                    continue
+                os.makedirs(os.path.dirname(dest_m), exist_ok=True)
+                with zf.open(miembro, "r") as src_f, open(dest_m, "wb") as dst_f:
+                    shutil.copyfileobj(src_f, dst_f)
+
+        origen_app = None
+        for root_d, dirs, files in os.walk(tmp_abs):
+            if "autofarm_patapon.py" in files:
+                origen_app = root_d
+                break
+        if not origen_app:
+            raise RuntimeError("El paquete descargado no contiene los archivos esperados.")
+
+        actualizados = 0
+        for item in os.listdir(origen_app):
+            src_i = os.path.join(origen_app, item)
+            if not os.path.isfile(src_i):
+                continue
+            if item.lower() in preservar:
+                continue
+            shutil.copy2(src_i, os.path.join(destino_app_dir, item))
+            actualizados += 1
+
+    for fn, contenido in conservar.items():
+        try:
+            with open(os.path.join(destino_app_dir, fn), "wb") as fh:
+                fh.write(contenido)
+        except OSError:
+            pass
+    return actualizados
+
+
+def ejecutar_auto_actualizacion(info, log_fn=None, progreso_fn=None, opener=None, base_dir_fn=base_dir):
+    """Descarga e instala automáticamente la nueva versión según el entorno y prepara el reinicio."""
+    modo, url_obj, nombre_obj = planificar_estrategia_actualizacion(info)
+    if modo == "manual" or not url_obj:
+        return {"ok": False, "modo": "manual", "error": "No se encontró instalador ni paquete compatible para auto-instalar."}
+
+    dir_app = os.path.abspath(base_dir_fn())
+    ver = str(info.get("version") or "nueva").strip()
+
+    if modo == "setup":
+        if not WIN:
+            return {"ok": False, "modo": modo, "error": "El instalador automático (.exe) solo se ejecuta en Windows."}
+        tmp_dir = tempfile.mkdtemp(prefix=f"autofarm_setup_{ver}_")
+        ruta_setup = os.path.join(tmp_dir, nombre_obj or f"Setup_AutoFarm_Patapon3_v{ver}.exe")
+        if callable(log_fn):
+            log_fn(f">>> Descargando instalador v{ver} ({os.path.basename(ruta_setup)})...")
+        descargar_archivo_actualizacion(url_obj, ruta_setup, opener=opener, progreso_fn=progreso_fn)
+        if not _validar_cabecera_pe_exe(ruta_setup):
+            raise RuntimeError("El instalador descargado no es un ejecutable válido de Windows.")
+        exe_relaunch = sys.executable if getattr(sys, "frozen", False) else os.path.join(dir_app, "AutoFarm_Patapon.exe")
+        script_ps = "\n".join([
+            f"$pidApp = {os.getpid()}",
+            "try { Wait-Process -Id $pidApp -Timeout 20 -ErrorAction SilentlyContinue } catch {}",
+            "Start-Sleep -Milliseconds 350",
+            f"$setup = {_ps_quote(ruta_setup)}",
+            f"$dirInst = {_ps_quote(dir_app)}",
+            "$args = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/DIR=\"' + $dirInst + '\"'))",
+            "Start-Process -FilePath $setup -ArgumentList $args -Wait",
+            "Start-Sleep -Milliseconds 300",
+            f"$appExe = {_ps_quote(exe_relaunch)}",
+            "if (Test-Path $appExe) { Start-Process -FilePath $appExe -WorkingDirectory $dirInst }",
+            f"try {{ Remove-Item -LiteralPath {_ps_quote(tmp_dir)} -Recurse -Force -ErrorAction SilentlyContinue }} catch {{}}",
+            "Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue",
+        ])
+        _lanzar_script_reemplazo_windows(script_ps)
+        return {"ok": True, "reiniciar": True, "modo": "setup", "archivo": ruta_setup}
+
+    if modo == "exe_portable":
+        if not WIN:
+            return {"ok": False, "modo": modo, "error": "La auto-actualización de .exe solo funciona en Windows."}
+        tmp_dir = tempfile.mkdtemp(prefix=f"autofarm_exe_{ver}_")
+        ruta_nueva = os.path.join(tmp_dir, nombre_obj or "AutoFarm_Patapon.exe")
+        if callable(log_fn):
+            log_fn(f">>> Descargando actualización portable v{ver}...")
+        descargar_archivo_actualizacion(url_obj, ruta_nueva, opener=opener, progreso_fn=progreso_fn)
+        if not _validar_cabecera_pe_exe(ruta_nueva):
+            raise RuntimeError("El ejecutable descargado está incompleto o dañado.")
+        exe_actual = os.path.abspath(sys.executable)
+        script_ps = "\n".join([
+            f"$pidApp = {os.getpid()}",
+            "try { Wait-Process -Id $pidApp -Timeout 20 -ErrorAction SilentlyContinue } catch {}",
+            f"$src = {_ps_quote(ruta_nueva)}",
+            f"$dst = {_ps_quote(exe_actual)}",
+            "$ok = $false",
+            "for ($i = 0; $i -lt 20; $i++) {",
+            "  try { Move-Item -LiteralPath $src -Destination $dst -Force; $ok = $true; break } catch { Start-Sleep -Milliseconds 350 }",
+            "}",
+            f"if ($ok) {{ Start-Process -FilePath $dst -WorkingDirectory {_ps_quote(os.path.dirname(exe_actual))} }}",
+            f"try {{ Remove-Item -LiteralPath {_ps_quote(tmp_dir)} -Recurse -Force -ErrorAction SilentlyContinue }} catch {{}}",
+            "Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue",
+        ])
+        _lanzar_script_reemplazo_windows(script_ps)
+        return {"ok": True, "reiniciar": True, "modo": "exe_portable", "archivo": ruta_nueva}
+
+    if modo == "git_pull":
+        raiz_git = _detectar_raiz_git_actual(dir_app)
+        if not raiz_git:
+            raise RuntimeError("No se encontró el directorio .git local.")
+        if callable(log_fn):
+            log_fn(f">>> Descargando actualización v{ver} desde Git...")
+        nw = 0x08000000 if WIN else 0
+        r = subprocess.run(
+            ["git", "pull", "--ff-only"],
+            cwd=raiz_git,
+            capture_output=True,
+            text=True,
+            timeout=35,
+            creationflags=nw,
+        )
+        if r.returncode != 0:
+            err_g = (r.stderr or r.stdout or "git pull falló").strip()
+            raise RuntimeError(f"No se pudo actualizar vía git: {err_g[:140]}")
+        req_txt = os.path.join(dir_app, "requirements.txt")
+        if os.path.isfile(req_txt):
+            subprocess.run(
+                [sys.executable, "-m", "pip", "install", "--quiet", "--upgrade", "-r", req_txt],
+                cwd=dir_app,
+                capture_output=True,
+                text=True,
+                timeout=90,
+                creationflags=nw,
+            )
+        script_pyw = os.path.join(dir_app, "AutoFarm_Patapon.pyw")
+        objetivo_py = script_pyw if os.path.isfile(script_pyw) else os.path.join(dir_app, "autofarm_patapon.py")
+        subprocess.Popen([sys.executable, objetivo_py], cwd=dir_app, creationflags=nw, close_fds=True)
+        return {"ok": True, "reiniciar": True, "modo": "git_pull"}
+
+    if modo == "source_zip":
+        with tempfile.TemporaryDirectory(prefix=f"autofarm_src_{ver}_") as tmp_z:
+            ruta_zip = os.path.join(tmp_z, nombre_obj or f"autofarm_{ver}.zip")
+            if callable(log_fn):
+                log_fn(f">>> Descargando paquete v{ver} desde GitHub...")
+            descargar_archivo_actualizacion(url_obj, ruta_zip, opener=opener, progreso_fn=progreso_fn)
+            n_arch = _extraer_zip_actualizacion(ruta_zip, dir_app)
+            if n_arch <= 0:
+                raise RuntimeError("No se actualizó ningún archivo del paquete.")
+        nw = 0x08000000 if WIN else 0
+        req_txt = os.path.join(dir_app, "requirements.txt")
+        if os.path.isfile(req_txt):
+            try:
+                subprocess.run(
+                    [sys.executable, "-m", "pip", "install", "--quiet", "--upgrade", "-r", req_txt],
+                    cwd=dir_app,
+                    capture_output=True,
+                    text=True,
+                    timeout=90,
+                    creationflags=nw,
+                )
+            except Exception:
+                pass
+        script_pyw = os.path.join(dir_app, "AutoFarm_Patapon.pyw")
+        objetivo_py = script_pyw if os.path.isfile(script_pyw) else os.path.join(dir_app, "autofarm_patapon.py")
+        subprocess.Popen([sys.executable, objetivo_py], cwd=dir_app, creationflags=nw, close_fds=True)
+        return {"ok": True, "reiniciar": True, "modo": "source_zip"}
+
+    return {"ok": False, "modo": "manual", "error": "Modo de actualización no compatible."}
 
 
 def iniciar_comprobacion_actualizaciones(al_encontrar, version_actual=VERSION, repo=None, timeout=4.0, opener=None):
@@ -7748,7 +8131,7 @@ def gui(dry_run=False):
         threading.Thread(target=tarea, daemon=True).start()
 
     ruta_cfg = os.path.join(base_dir(), "autofarm_config.json")
-    cfg_updates = [True, ""]
+    cfg_updates = [True, "", True]
     var_min_bandeja = tk.BooleanVar(value=True)
     bandeja = BandejaWindows(al_accion=acciones.put, log_fn=lambda m: cola.put(str(m)))
     f.notificador.bandeja = bandeja
@@ -7836,6 +8219,7 @@ def gui(dry_run=False):
                    "modo_mando": MODO_LABEL_A_CLAVE.get(var_modo_mando.get(), "xbox"),
                    "aislar_mando_juego": bool(var_aislar_juego.get()),
                    "buscar_actualizaciones": bool(cfg_updates[0]),
+                   "auto_actualizar": bool(cfg_updates[2]),
                    "auto_perfil": bool(var_auto_perfil.get()),
                    "umbral_precision_base": int(getattr(f.ia, "umbral_precision_base", 50)),
                    "perfil_activo": perfil_activo_estado[0],
@@ -8370,10 +8754,75 @@ def gui(dry_run=False):
 
     actualizacion_q = queue.Queue()
     actualizacion_info = [None]
+    actualizacion_pendiente = [None]
+    actualizacion_en_curso = [False]
+
+    def _iniciar_auto_instalacion(info):
+        if actualizacion_en_curso[0] or not info:
+            return
+        actualizacion_en_curso[0] = True
+        ui_cfg(
+            "barra_ver_upd",
+            barra_ver,
+            text=f"⬇ Descargando v{info['version']}...",
+            fg="#ffd27a",
+            cursor="watch",
+        )
+
+        def _prog_dl(hecho, total):
+            if total > 0:
+                pct = min(100, int(round((hecho * 100.0) / total)))
+                ui_cfg("barra_ver_upd", barra_ver, text=f"⬇ Descargando v{info['version']} ({pct}%)...")
+
+        def _worker_upd():
+            try:
+                res = ejecutar_auto_actualizacion(
+                    info,
+                    log_fn=cola.put,
+                    progreso_fn=_prog_dl,
+                )
+                if res.get("ok") and res.get("reiniciar"):
+                    cola.put(f">>> ¡Actualización v{info['version']} descargada e instalada! Reiniciando la aplicación...")
+                    if f.notif_windows and not dry_run:
+                        f.notificador.enviar(
+                            f"Instalando Auto-farm v{info['version']}",
+                            "La nueva versión se aplicará automáticamente y la ventana se reiniciará.",
+                            flash=False,
+                        )
+                    acciones.put("auto_update_cerrar")
+                else:
+                    actualizacion_en_curso[0] = False
+                    cola.put(f"! {res.get('error', 'No se pudo auto-instalar.')} Ábrelo desde: {info['url']}")
+                    ui_cfg(
+                        "barra_ver_upd",
+                        barra_ver,
+                        text=f"⬇ Nueva v{info['version']} disponible (clic)",
+                        fg="#7ee787",
+                        cursor="hand2",
+                    )
+                    barra_ver.bind("<Button-1>", _abrir_url_actualizacion)
+            except Exception as exc_u:
+                actualizacion_en_curso[0] = False
+                cola.put(f"! Error al auto-instalar v{info['version']}: {exc_u}. Puedes bajarla manualmente: {info['url']}")
+                ui_cfg(
+                    "barra_ver_upd",
+                    barra_ver,
+                    text=f"⬇ Nueva v{info['version']} disponible (clic)",
+                    fg="#7ee787",
+                    cursor="hand2",
+                )
+                barra_ver.bind("<Button-1>", _abrir_url_actualizacion)
+
+        threading.Thread(target=_worker_upd, name="github-auto-update", daemon=True).start()
 
     def _abrir_url_actualizacion(_evt=None):
         info = actualizacion_info[0]
-        if info and info.get("url"):
+        if not info:
+            return
+        if cfg_updates[2] and not f.activo() and not actualizacion_en_curso[0]:
+            _iniciar_auto_instalacion(info)
+            return
+        if info.get("url"):
             try:
                 webbrowser.open(info["url"])
             except Exception:
@@ -8422,6 +8871,7 @@ def gui(dry_run=False):
             cfg_updates[0] = bool(c.get("buscar_actualizaciones", True))
             repo_c = c.get("github_repo", "")
             cfg_updates[1] = repo_c.strip() if isinstance(repo_c, str) else ""
+            cfg_updates[2] = bool(c.get("auto_actualizar", True))
             f.auto_bpm = bool(var_auto.get())
             f.usar_audio = bool(var_audio.get())
             f.ia_activa = bool(var_ia.get())
@@ -8514,7 +8964,7 @@ def gui(dry_run=False):
                     f.alternar_pausa()
                 elif acc == "tray_detener":
                     f.detener()
-                elif acc == "tray_salir":
+                elif acc in ("tray_salir", "auto_update_cerrar"):
                     cerrar()
                     return True
         except queue.Empty:
@@ -8533,24 +8983,64 @@ def gui(dry_run=False):
             while True:
                 info = actualizacion_q.get_nowait()
                 if info and info.get("hay_nueva"):
+                    ya_vista = (actualizacion_info[0] and actualizacion_info[0].get("tag") == info.get("tag"))
                     actualizacion_info[0] = info
-                    cola.put(f">>> ¡Nueva versión disponible: v{info['version']} (actual v{info['actual']})! Clic en la barra inferior o visita: {info['url']}")
-                    if f.notif_windows and not dry_run:
-                        f.notificador.enviar(
-                            f"Auto-farm Patapon v{info['version']} disponible",
-                            f"Tienes v{info['actual']}. Haz clic en 'Nueva v{info['version']}' en la app para descargar.",
-                            flash=False,
-                        )
-                    ui_cfg(
-                        "barra_ver_upd",
-                        barra_ver,
-                        text=f"⬇ Nueva v{info['version']} disponible (clic)",
-                        fg="#7ee787",
-                        cursor="hand2",
-                    )
-                    barra_ver.bind("<Button-1>", _abrir_url_actualizacion)
+                    if not ya_vista:
+                        if cfg_updates[2] and not dry_run:
+                            if f.activo():
+                                actualizacion_pendiente[0] = info
+                                cola.put(
+                                    f">>> ¡Actualización disponible: v{info['version']} (actual v{info['actual']})! "
+                                    "Se descargará e instalará automáticamente en cuanto detengas el farmeo."
+                                )
+                                if f.notif_windows:
+                                    f.notificador.enviar(
+                                        f"Actualización v{info['version']} lista",
+                                        "Se instalará automáticamente al finalizar el farmeo actual.",
+                                        flash=False,
+                                    )
+                                ui_cfg(
+                                    "barra_ver_upd",
+                                    barra_ver,
+                                    text=f"⬇ v{info['version']} lista (se instalará al parar)",
+                                    fg="#7ee787",
+                                    cursor="hand2",
+                                )
+                            else:
+                                cola.put(
+                                    f">>> ¡Nueva versión encontrada en el repositorio: v{info['version']} (actual v{info['actual']})! "
+                                    "Avisando e instalando automáticamente..."
+                                )
+                                if f.notif_windows:
+                                    f.notificador.enviar(
+                                        f"Actualizando Auto-farm a v{info['version']}",
+                                        f"Se detectó una nueva versión (actual v{info['actual']}). Instalando automáticamente...",
+                                        flash=False,
+                                    )
+                                _iniciar_auto_instalacion(info)
+                        else:
+                            cola.put(f">>> ¡Nueva versión disponible: v{info['version']} (actual v{info['actual']})! Clic en la barra inferior o visita: {info['url']}")
+                            if f.notif_windows and not dry_run:
+                                f.notificador.enviar(
+                                    f"Auto-farm Patapon v{info['version']} disponible",
+                                    f"Tienes v{info['actual']}. Haz clic en 'Nueva v{info['version']}' en la app para instalar.",
+                                    flash=False,
+                                )
+                            ui_cfg(
+                                "barra_ver_upd",
+                                barra_ver,
+                                text=f"⬇ Nueva v{info['version']} disponible (clic)",
+                                fg="#7ee787",
+                                cursor="hand2",
+                            )
+                            barra_ver.bind("<Button-1>", _abrir_url_actualizacion)
         except queue.Empty:
             pass
+        if actualizacion_pendiente[0] and not f.activo() and not actualizacion_en_curso[0]:
+            pend_u = actualizacion_pendiente[0]
+            actualizacion_pendiente[0] = None
+            cola.put(f">>> Farmeo detenido: iniciando instalación automática de v{pend_u['version']}...")
+            _iniciar_auto_instalacion(pend_u)
         if f.activo() or _modo_manual_cmds[0] or not bool(var_auto_perfil.get()):
             _vaciar_cola_auto_perfil()
         else:
@@ -8815,12 +9305,24 @@ def gui(dry_run=False):
             get_activo_farm_fn=f.activo,
             get_vel_fn=lambda: f.velocidad,
         )
+    def _revisar_actualizaciones_periodico():
+        if _cerrando_gui[0] or dry_run or not cfg_updates[0]:
+            return
+        if not actualizacion_en_curso[0]:
+            iniciar_comprobacion_actualizaciones(
+                actualizacion_q.put,
+                version_actual=VERSION,
+                repo=cfg_updates[1] or None,
+            )
+        root.after(1800000, _revisar_actualizaciones_periodico)
+
     if not dry_run and cfg_updates[0]:
         iniciar_comprobacion_actualizaciones(
             actualizacion_q.put,
             version_actual=VERSION,
             repo=cfg_updates[1] or None,
         )
+        root.after(1800000, _revisar_actualizaciones_periodico)
     cola.put(f">>> Auto-farm Patapon 3 DXD v{VERSION} (Edición Final) listo.")
     cola.put("Elige comandos y velocidad de PPSSPP, pulsa ¡EMPEZAR! y toca tú los primeros comandos.")
     cola.put("En modo acelerado fija 'Velocidad alternativa' en PPSSPP (ej. 200%, NO 0% ilimitado).")

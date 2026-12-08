@@ -10,6 +10,8 @@ Automatizador de *class skills* para **Patapon 3 DXD** en **PPSSPP (Windows)** m
 2. Ejecútalo en Windows y sigue el asistente (si usas mando virtual Xbox, instala [ViGEmBus](https://github.com/nefarius/ViGEmBus/releases/latest) una sola vez; en modo **Solo ventana PPSSPP** no hace falta driver).
 3. Abre **PPSSPP** en Patapon 3 DXD, lanza **Auto-farm Patapon 3 DXD** y pulsa **¡EMPEZAR!**.
 
+> **Si clonaste o descargaste el repositorio completo:** haz doble clic en **`instalar.bat`** (o ejecuta `powershell -ExecutionPolicy Bypass -File instalar.ps1`) para instalar Python/dependencias, verificar ViGEmBus, crear accesos directos y activar las actualizaciones automáticas en un solo paso.
+
 ---
 
 ## Características clave
@@ -20,9 +22,9 @@ Automatizador de *class skills* para **Patapon 3 DXD** en **PPSSPP (Windows)** m
 - **Turbo PPSSPP `1×`–`4×`:** escalado rítmico preciso para jugar con velocidad alternativa fija (`100%`–`400%`, evitando `0%` ilimitado).
 - **Piloto IA autónomo y re-sincronización dinámica:** captura visual GDI ligera (`48×27`), aprendizaje persistente en memoria JSON (`autofarm_ia_memoria.json`), umbral dinámico de precisión (si cae por debajo del 50%, fuerza re-sincronización de tempo hacia `Perfect`) y contador de golpes `Perfect` seguidos.
 - **Sincronía WASAPI loopback + PLL/FLL:** auto-calibración automática al iniciar (detecta el BPM real y alinea el compás con el emulador sin botones extra), detector adaptativo de transientes con interpolación sub-hop y cálculo de BPM por ventana deslizante EMA para mantener el margen *Fever* (`±12 ms`).
-- **Interfaz Tkinter de 3 columnas High-DPI + modo CLI:** soporte nativo DPI en Windows, perfiles guardables por clase o unidad (*Yarida*, *Taterazay*, *Yumiyacha*, *Pingrek*, *Tondenga*, *Piekron* o personalizados) con auto-detección leyendo memoria y píxeles de PPSSPP, cronómetro de sesión, minimizado a la bandeja del sistema con menú contextual, auditoría de subidas de habilidad, notificaciones nativas en Windows, comprobación automática de nuevas versiones en GitHub Releases, gráfica de progreso vs. tiempo y ejecución por consola (`python autofarm_patapon.py --help`).
+- **Interfaz Tkinter de 3 columnas High-DPI + modo CLI:** soporte nativo DPI en Windows, perfiles guardables por clase o unidad (*Yarida*, *Taterazay*, *Yumiyacha*, *Pingrek*, *Tondenga*, *Piekron* o personalizados) con auto-detección leyendo memoria y píxeles de PPSSPP, cronómetro de sesión, minimizado a la bandeja del sistema con menú contextual, auditoría de subidas de habilidad, notificaciones nativas en Windows, **actualización automática desde GitHub Releases (avisa, descarga e instala la nueva versión al instante o al terminar el farmeo)**, gráfica de progreso vs. tiempo y ejecución por consola (`python autofarm_patapon.py --help`).
 - **Atajos globales en Windows:** `Ctrl+Alt+S` (iniciar/pausar), `Ctrl+Alt+Q` (detener), `Ctrl+Alt+F` (marcar *Fever* perdido) y `Ctrl+Alt+G` (confirmar *Fever* estable).
-- **Releases automáticas:** cada publicación genera en **GitHub Releases** el ejecutable **PyInstaller** (`--onefile --windowed`) y el instalador gráfico **Inno Setup 6**.
+- **Instalador automatizado y Releases:** `instalar.bat` / `instalar.ps1` automatizan el despliegue completo en Windows y cada publicación en **GitHub Releases** genera el ejecutable **PyInstaller** (`--onefile --windowed`) y el instalador gráfico **Inno Setup 6**.
 
 ---
 
@@ -35,6 +37,8 @@ Patapon3SkillFarm/
 │       └── build-exe.yml            # CI/CD GitHub Actions (compila .exe + Setup y publica Release)
 ├── .gitignore
 ├── CHANGELOG.md                     # Notas What's New publicadas en cada Release
+├── instalar.bat                     # Lanzador en un clic del instalador automatizado
+├── instalar.ps1                     # Script PowerShell de despliegue, compilación y accesos directos
 ├── README.md
 └── App_Windows/
     ├── autofarm_patapon.py          # Aplicación principal (Tkinter High-DPI + modo CLI)
@@ -50,15 +54,22 @@ Patapon3SkillFarm/
 
 ---
 
-## Compilación manual (opcional, para desarrolladores)
+## Instalación o compilación desde el repositorio (opcional)
 
-Si prefieres compilar localmente en lugar de usar la descarga de [Releases](../../releases/latest):
+Si prefieres desplegar o compilar localmente en lugar de usar la descarga directa de [Releases](../../releases/latest):
+
+### Script automatizado (recomendado desde repo)
+- Haz doble clic en **`instalar.bat`** (instalación guiada paso a paso).
+- Despliegue silencioso o compilación automática en `%LOCALAPPDATA%\AutoFarmPatapon3`:
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\instalar.ps1 -BuildExe -Silent
+```
 
 ### Asistente gráfico local
 1. Instala **Python 3.10+** (marcando *Add Python to PATH* y *tcl/tk and IDLE*).
 2. Haz doble clic en **`App_Windows/Instalador_Patapon.pyw`** para comprobar ViGEmBus, instalar dependencias, compilar el `.exe` y crear accesos directos.
 
-### Línea de comandos
+### Línea de comandos manual
 ```bat
 pip install -r App_Windows\requirements.txt
 cd App_Windows
