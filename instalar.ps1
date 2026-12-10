@@ -109,9 +109,15 @@ function Install-ViGEmBusLatest {
     if (-not $asset -or -not $asset.browser_download_url) {
         throw "No se encontró el instalador .exe en la release de ViGEmBus."
     }
-    $tmp = Join-Path $env:TEMP $asset.name
-    Write-Host "  Descargando $($asset.name)..." -ForegroundColor Gray
-    Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $tmp -UseBasicParsing -TimeoutSec 60
+    $dlUrl = [string]$asset.browser_download_url
+    if ($dlUrl -notmatch '^https://(github\.com|objects\.githubusercontent\.com|release-assets\.githubusercontent\.com|github-releases\.githubusercontent\.com)/') {
+        throw "URL de ViGEmBus no permitida: $dlUrl"
+    }
+    $safeName = [System.IO.Path]::GetFileName([string]$asset.name)
+    if (-not $safeName) { $safeName = "ViGEmBusSetup.exe" }
+    $tmp = Join-Path $env:TEMP $safeName
+    Write-Host "  Descargando $safeName..." -ForegroundColor Gray
+    Invoke-WebRequest -Uri $dlUrl -OutFile $tmp -UseBasicParsing -TimeoutSec 60
     Start-Process -FilePath $tmp -ArgumentList "/quiet", "/norestart" -Wait
     Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
 }

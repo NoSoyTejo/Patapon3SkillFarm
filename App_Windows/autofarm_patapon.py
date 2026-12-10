@@ -18,6 +18,7 @@ import bisect
 import collections
 import ctypes
 import datetime
+import gc
 import json
 import math
 import os
@@ -279,6 +280,21 @@ if WIN:
         ctypes.c_void_p, ctypes.c_uint32, ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_uint32)
     ]
     kernel32.QueryFullProcessImageNameW.restype = ctypes.c_bool
+    kernel32.CreateWaitableTimerExW.argtypes = [
+        ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32
+    ]
+    kernel32.CreateWaitableTimerExW.restype = ctypes.c_void_p
+    kernel32.CreateWaitableTimerW.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p]
+    kernel32.CreateWaitableTimerW.restype = ctypes.c_void_p
+    kernel32.SetWaitableTimer.argtypes = [
+        ctypes.c_void_p, ctypes.POINTER(ctypes.c_int64), ctypes.c_long,
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.c_bool,
+    ]
+    kernel32.SetWaitableTimer.restype = ctypes.c_bool
+    kernel32.CancelWaitableTimer.argtypes = [ctypes.c_void_p]
+    kernel32.CancelWaitableTimer.restype = ctypes.c_bool
+    kernel32.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    kernel32.WaitForSingleObject.restype = ctypes.c_uint32
 
 
 def base_dir():
@@ -325,7 +341,7 @@ def buscar_ppsspp_info():
     with _ppsspp_cache_lock:
         hwnd_c, tit_c, t_c = _ppsspp_cache
         if hwnd_c and user32.IsWindow(hwnd_c) and user32.IsWindowVisible(hwnd_c):
-            if ahora - t_c < 2.5:
+            if ahora - t_c < 10.0:
                 return hwnd_c, tit_c, bool(user32.IsIconic(hwnd_c))
     encontrados = []
     PROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
@@ -514,11 +530,17 @@ def construir_lparam_tecla(scan, key_up=False, extendida=False):
     return lp
 
 
+_VK_SCAN_CACHE = {}
+
+
 def resolver_vk_scan(tecla):
     """Devuelve (vk, scan, extendida) para enviar teclas por mensaje directo de ventana."""
     t = str(tecla or "a").strip().lower()
     if not t:
         t = "a"
+    cached = _VK_SCAN_CACHE.get(t)
+    if cached is not None:
+        return cached
     extendida = False
     if t in _VK_ESPECIALES:
         vk, extendida = _VK_ESPECIALES[t]
@@ -545,7 +567,10 @@ def resolver_vk_scan(tecla):
             scan = 0
     if not scan:
         scan = _SCAN_FALLBACK.get(t, _SCAN_FALLBACK.get(chr(vk).lower() if 0x20 <= vk <= 0x7A else "", 0))
-    return vk, scan, extendida
+    res_tup = (vk, scan, extendida)
+    if len(_VK_SCAN_CACHE) < 128:
+        _VK_SCAN_CACHE[t] = res_tup
+    return res_tup
 
 
 def es_ventana_ppsspp_en_foco(hwnd):
@@ -765,13 +790,28 @@ class _PowerThrottling(ctypes.Structure):
     _fields_ = [("Version", ctypes.c_ulong), ("ControlMask", ctypes.c_ulong), ("StateMask", ctypes.c_ulong)]
 
 
+def configurar_prioridad_hilo(nivel=-1):
+    """Ajusta la prioridad Win32 del hilo actual (-2=LOWEST, -1=BELOW_NORMAL, 1=ABOVE_NORMAL, 15=TIME_CRITICAL)."""
+    if not WIN:
+        return False
+    try:
+        return bool(kernel32.SetThreadPriority(kernel32.GetCurrentThread(), int(nivel)))
+    except Exception:
+        return False
+
+
 def modo_alto_rendimiento():
     sys.setswitchinterval(0.0005)
     if not WIN:
         return
     kernel32.SetPriorityClass(kernel32.GetCurrentProcess(), 0x00000080)
-    kernel32.SetThreadPriority(kernel32.GetCurrentThread(), 2)
+    configurar_prioridad_hilo(15)  # THREAD_PRIORITY_TIME_CRITICAL solo en el hilo del ritmo
     ctypes.windll.winmm.timeBeginPeriod(1)
+    try:
+        cur_res = ctypes.c_ulong(0)
+        ctypes.windll.ntdll.NtSetTimerResolution(5000, True, ctypes.byref(cur_res))  # 0.5 ms
+    except Exception:
+        pass
     try:
         st = _PowerThrottling(1, 0x1 | 0x4, 0)
         kernel32.SetProcessInformation(kernel32.GetCurrentProcess(), 4, ctypes.byref(st), ctypes.sizeof(st))
@@ -783,11 +823,124 @@ def modo_alto_rendimiento():
         pass
 
 
+class TemporizadorAltoRendimiento:
+    """Temporizador de espera sub-milisegundo con WaitableTimer de Windows y perf_counter_ns."""
+
+    CREATE_WAITABLE_TIMER_MANUAL_RESET = 0x00000001
+    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION = 0x00000002
+    TIMER_ALL_ACCESS = 0x001F0003
+
+    def __init__(self):
+        self._tl = threading.local()
+        self._handles = []
+        self._handles_lock = threading.Lock()
+        self.margen_ns = 2_500_000  # 2.5 ms iniciales, adaptativos hasta 12 ms
+
+    def _obtener_handle(self):
+        if not WIN:
+            return None
+        h = getattr(self._tl, "handle", 0)
+        if h:
+            return h
+        if h == -1:
+            return None
+        handle = None
+        try:
+            # Windows 10 1803+: reloj hardware de alta resolución sin depender solo del tick global
+            handle = kernel32.CreateWaitableTimerExW(
+                None,
+                None,
+                self.CREATE_WAITABLE_TIMER_MANUAL_RESET | self.CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                self.TIMER_ALL_ACCESS,
+            )
+        except Exception:
+            handle = None
+        if not handle:
+            try:
+                handle = kernel32.CreateWaitableTimerW(None, True, None)
+            except Exception:
+                handle = None
+        if handle:
+            self._tl.handle = handle
+            with self._handles_lock:
+                self._handles.append(handle)
+            return handle
+        self._tl.handle = -1
+        return None
+
+    def _dormir_ns(self, dur_ns):
+        if dur_ns <= 0:
+            return
+        h = self._obtener_handle()
+        if h and dur_ns >= 100_000:
+            due = ctypes.c_int64(-max(1, int(dur_ns // 100)))
+            try:
+                if kernel32.SetWaitableTimer(h, ctypes.byref(due), 0, None, None, False):
+                    ms_lim = max(5, int(dur_ns // 1_000_000) + 25)
+                    kernel32.WaitForSingleObject(h, ms_lim)
+                    return
+            except Exception:
+                pass
+        time.sleep(dur_ns / 1_000_000_000.0)
+
+    def esperar_ns(self, objetivo_ns, stop_ev=None):
+        margen = self.margen_ns
+        while True:
+            if stop_ev is not None and stop_ev.is_set():
+                return time.perf_counter_ns()
+            resto_ns = objetivo_ns - time.perf_counter_ns()
+            if resto_ns <= 0:
+                break
+            if resto_ns > margen + 800_000:
+                tramo_ns = resto_ns - margen
+                if stop_ev is not None and tramo_ns > 40_000_000:
+                    tramo_ns = 40_000_000
+                self._dormir_ns(tramo_ns)
+            elif resto_ns > 450_000:
+                self._dormir_ns(120_000)
+            else:
+                # Spin-wait final con perf_counter_ns para precisión sub-50 µs
+                pass
+        t_fin_ns = time.perf_counter_ns()
+        if stop_ev is None or not stop_ev.is_set():
+            retraso_ns = t_fin_ns - objetivo_ns
+            if retraso_ns > 1_800_000 and self.margen_ns < 12_000_000:
+                self.margen_ns = min(12_000_000, int(self.margen_ns * 1.5))
+            elif retraso_ns < 400_000 and self.margen_ns > 2_500_000:
+                self.margen_ns = max(2_500_000, int(self.margen_ns * 0.995))
+        return t_fin_ns
+
+    def cerrar_handles(self):
+        with self._handles_lock:
+            handles = list(self._handles)
+            self._handles.clear()
+        self._tl = threading.local()
+        if WIN:
+            for h in handles:
+                try:
+                    kernel32.CancelWaitableTimer(h)
+                except Exception:
+                    pass
+                try:
+                    kernel32.CloseHandle(h)
+                except Exception:
+                    pass
+
+
+_TEMPORIZADOR_HR = TemporizadorAltoRendimiento()
+
+
 def fin_alto_rendimiento():
+    _TEMPORIZADOR_HR.cerrar_handles()
     if WIN:
         try:
             kernel32.SetThreadExecutionState(0x80000000)
             ctypes.windll.winmm.timeEndPeriod(1)
+        except Exception:
+            pass
+        try:
+            cur_res = ctypes.c_ulong(0)
+            ctypes.windll.ntdll.NtSetTimerResolution(5000, False, ctypes.byref(cur_res))
         except Exception:
             pass
 
@@ -795,31 +948,19 @@ import atexit
 atexit.register(fin_alto_rendimiento)
 
 
-_margen = [0.0025]
+def esperar_hasta_ns(objetivo_ns, stop_ev=None):
+    return _TEMPORIZADOR_HR.esperar_ns(int(objetivo_ns), stop_ev=stop_ev)
 
 
 def esperar_hasta(objetivo, stop_ev=None):
-    while True:
-        if stop_ev is not None and stop_ev.is_set():
-            break
-        resto = objetivo - time.perf_counter()
-        if resto <= 0:
-            break
-        if resto > _margen[0] + 0.0008:
-            time.sleep(min(0.05, resto - _margen[0]))
-        elif resto > 0.0002:
-            # Busy-wait final para precision sub-ms (sleep(0) no garantiza retorno rapido en Windows)
-            time.sleep(0.0001)
-        else:
-            # Spin-wait ultimos ~200us para precision de compas
-            pass
-    t_fin = time.perf_counter()
-    if stop_ev is None or not stop_ev.is_set():
-        retraso = t_fin - objetivo
-        if retraso > 0.0018 and _margen[0] < 0.012:
-            _margen[0] = min(0.012, round(_margen[0] * 1.5, 5))
-        elif retraso < 0.0004 and _margen[0] > 0.0025:
-            _margen[0] = max(0.0025, round(_margen[0] * 0.995, 5))
+    return _TEMPORIZADOR_HR.esperar_ns(int(round(float(objetivo) * 1_000_000_000)), stop_ev=stop_ev) / 1_000_000_000.0
+
+
+def esperar_duracion(segundos, stop_ev=None):
+    dur_ns = max(0, int(round(float(segundos) * 1_000_000_000)))
+    if dur_ns <= 0:
+        return
+    _TEMPORIZADOR_HR.esperar_ns(time.perf_counter_ns() + dur_ns, stop_ev=stop_ev)
 
 def sanear_bpm(valor, defecto=120.0):
     try:
@@ -1241,6 +1382,29 @@ def calcular_precision_ia(muestras, ia_activa=True):
         media_abs = round(err_sum / max(1e-9, w_sum), 1)
     pct = max(0, min(100, int(round(100.0 - media_abs * 3.2))))
     return pct, media_abs
+
+
+def evaluar_estabilidad_pulso(muestras, umbral_stutter_ms=4.0, limite=32):
+    """Calcula RMS de jitter, pico absoluto y cantidad de micro-stutters en muestras recientes."""
+    ventana = list(muestras)[-max(1, int(limite or 32)):] if muestras else []
+    if not ventana:
+        return {"n": 0, "rms_ms": 0.0, "pico_ms": 0.0, "saltos": 0, "estado": "esperando"}
+    umbral = max(0.5, float(umbral_stutter_ms))
+    sq = 0.0
+    pico = 0.0
+    saltos = 0
+    for m in ventana:
+        d = float(m.get("desvio_ms", 0.0) if isinstance(m, dict) else m)
+        ad = abs(d)
+        sq += d * d
+        if ad > pico:
+            pico = ad
+        if ad >= umbral:
+            saltos += 1
+    rms = round((sq / len(ventana)) ** 0.5, 2)
+    pico_r = round(pico, 2)
+    estado = "stutter" if (saltos > 0 or pico_r >= umbral) else ("aviso" if pico_r > 1.8 else "estable")
+    return {"n": len(ventana), "rms_ms": rms, "pico_ms": pico_r, "saltos": saltos, "estado": estado}
 
 
 def sanear_umbral_precision(valor, defecto=50):
@@ -1935,6 +2099,7 @@ class BandejaWindows:
             user32.DestroyMenu(hmenu)
 
     def _bucle_mensajes(self):
+        configurar_prioridad_hilo(-1)
         clase = f"AutoFarmPatapon3Tray_{id(self)}"
         hinst = kernel32.GetModuleHandleW(None)
         self._clase_nombre = clase
@@ -3143,6 +3308,7 @@ class AudioSync:
         return {"periodo": P, "fase": fase, "conf": conf, "n": len(ev), "t": ahora}
 
     def _bucle(self):
+        configurar_prioridad_hilo(1)
         while True:
             cadencia = max(0.45, min(1.35, self.p0 * 3.5)) if self.ultimo else 0.55
             if self._parar.wait(cadencia):
@@ -3672,6 +3838,7 @@ class VisionSensor:
         return True
 
     def _bucle(self):
+        configurar_prioridad_hilo(-1)
         while not self._parar.wait(0.11):
             try:
                 hwnd, _, minz = buscar_ppsspp_info()
@@ -4430,6 +4597,7 @@ class AutoDetectorPerfil:
         self._hilo = None
 
     def _bucle(self):
+        configurar_prioridad_hilo(-1)
         while not self._parar.is_set():
             farm_on = bool(self._get_activo_farm_fn()) if callable(self._get_activo_farm_fn) else False
             vel_act = float(self._get_vel_fn()) if callable(self._get_vel_fn) else 1.0
@@ -5195,6 +5363,9 @@ class Farmer:
         self._crono_tramo_t0 = None
         self.crono_ha_iniciado = False
         self.desvios = []
+        self._pulso_lock = threading.Lock()
+        self._pulso_ring = collections.deque(maxlen=36)
+        self._pulso_seq = 0
         self.golpes_buf = []
         self.cmd_actual = ""
         self.tiempo_actual = 0
@@ -5286,6 +5457,26 @@ class Farmer:
             self.resincros_totales = 0
             self.resincros_exitosas = 0
             self._esperando_resincro_perfect = False
+        with self._pulso_lock:
+            self._pulso_ring.clear()
+            self._pulso_seq = 0
+
+    def registrar_pulso_ritmo(self, nombre, desvio_ms, cal, es_perf):
+        d = float(desvio_ms)
+        with self._pulso_lock:
+            self._pulso_seq += 1
+            self._pulso_ring.append({
+                "idx": self._pulso_seq,
+                "n": str(nombre or ""),
+                "desvio_ms": round(d, 3),
+                "cal": str(cal or "amarillo"),
+                "perfect": bool(es_perf),
+                "stutter": abs(d) >= 4.0,
+            })
+
+    def obtener_pulso_ritmo(self):
+        with self._pulso_lock:
+            return list(self._pulso_ring)
 
     def notificar_resincro_tempo(self):
         with self._perfect_lock:
@@ -5537,7 +5728,10 @@ class Farmer:
                 if self.stop.is_set() or self.pausado:
                     return
                 tecla = self.teclas.get(n, TECLAS[n])
-                self._enviar_tecla_fn(hwnd, tecla, mantener)
+                if self._enviar_tecla_fn is enviar_tecla_ventana:
+                    enviar_tecla_ventana(hwnd, tecla, mantener, sleep_fn=lambda d: esperar_duracion(d, self.stop))
+                else:
+                    self._enviar_tecla_fn(hwnd, tecla, mantener)
                 return
             if not WIN:
                 raise RuntimeError("El mando virtual solo funciona en Windows.")
@@ -5551,7 +5745,7 @@ class Farmer:
                     pad.press_button(button=b)
                     pad.update()
                     presionado = True
-                self.stop.wait(mantener)
+                esperar_duracion(mantener, self.stop)
             finally:
                 if presionado:
                     with self._pad_lock:
@@ -6008,6 +6202,7 @@ class Farmer:
                 self.desconectar_pad()
 
     def _io_worker(self):
+        configurar_prioridad_hilo(-2)
         while True:
             item = self._io_q.get()
             if item is None:
@@ -6608,16 +6803,21 @@ class Farmer:
         return cal
 
     def _run(self, golpe):
+        gc_estaba_activo = gc.isenabled()
         try:
             modo_alto_rendimiento()
             anchor, ncmd_mios = self._sincronizar()
             if anchor is None:
                 self.estado = "parado"
                 return
+            if gc_estaba_activo:
+                gc.collect()
+                gc.disable()
             self.t_inicio = time.perf_counter()
             self._idx_log = 0
             self._reiniciar_referencia()
-            objetivo = anchor + self.tiempos_por_ciclo * ncmd_mios * self.periodo_efectivo()
+            p_ini_ns = int(round(self.periodo_efectivo() * 1_000_000_000))
+            objetivo_ns = int(round(anchor * 1_000_000_000)) + (self.tiempos_por_ciclo * ncmd_mios * p_ini_ns)
             tiempo = 0
             idx = ncmd_mios
             self.estado = "farmeando"
@@ -6625,47 +6825,53 @@ class Farmer:
             aviso_min = False
             aviso_audio_silencio = False
             while not self.stop.is_set():
-                p_actual = self.periodo_efectivo()
-                obj_real = objetivo + self.fase_ms / 1000.0
-                ahora_pre = time.perf_counter()
-                if ahora_pre - obj_real > 1.0:
-                    saltos = int((ahora_pre - obj_real) / p_actual)
+                p_actual_s = self.periodo_efectivo()
+                p_actual_ns = max(1, int(round(p_actual_s * 1_000_000_000)))
+                fase_ns = int(round(self.fase_ms * 1_000_000))
+                obj_real_ns = objetivo_ns + fase_ns
+                ahora_pre_ns = time.perf_counter_ns()
+                if ahora_pre_ns - obj_real_ns > 1_000_000_000:
+                    saltos = int((ahora_pre_ns - obj_real_ns) // p_actual_ns)
                     if saltos > 0:
-                        objetivo += saltos * p_actual
+                        objetivo_ns += saltos * p_actual_ns
                         total_t = tiempo + saltos
                         idx += total_t // self.tiempos_por_ciclo
                         tiempo = total_t % self.tiempos_por_ciclo
-                        obj_real = objetivo + self.fase_ms / 1000.0
-                esperar_hasta(obj_real, self.stop)
+                        obj_real_ns = objetivo_ns + fase_ns
+                # Comprobar aislamiento solo con margen amplio o en pausas/silencios, nunca entre esperar_hasta y golpe()
+                if self.pausado or tiempo >= 4 or (obj_real_ns - ahora_pre_ns) > 25_000_000:
+                    self._verificar_aislamiento_juego()
+                esperar_hasta_ns(obj_real_ns, self.stop)
                 if self.stop.is_set():
                     break
-                self._verificar_aislamiento_juego()
                 if self.pausado:
                     self.estado = "en pausa (otro juego)" if self._pausa_por_juego else "en pausa"
                     tiempo = (tiempo + 1) % self.tiempos_por_ciclo
-                    objetivo += p_actual
+                    objetivo_ns += p_actual_ns
                     continue
-                real = time.perf_counter()
+                real_ns = time.perf_counter_ns()
                 self.tiempo_actual = tiempo
                 if self.detectar_habilidad and self.accion_habilidad == "siguiente" and self.slots_cola:
                     self.cmd_actual = self.slots_cola[min(self.slot_cola_idx, len(self.slots_cola) - 1)]
                 else:
                     self.cmd_actual = self.secuencia[idx % len(self.secuencia)]
-                if self.auto_bpm and self.ev_activo and self.t_ultimo_click and real - self.t_ultimo_click >= 8:
-                    self._cerrar_evento(True)
-
                 if tiempo < 4:
                     self.estado = "farmeando"
                     nombre = COMANDOS[self.cmd_actual][tiempo]
-                    desvio = (real - obj_real) * 1000.0
+                    # Disparo inmediato del tambor con reloj en nanosegundos (mínimo input lag)
+                    golpe(nombre)
+                    real = real_ns / 1_000_000_000.0
+                    if self.auto_bpm and self.ev_activo and self.t_ultimo_click and real - self.t_ultimo_click >= 8:
+                        self._cerrar_evento(True)
+                    desvio = (real_ns - obj_real_ns) / 1_000_000.0
                     self.desvios.append(desvio)
                     snap_p = self.vision.resumen() if self.vision.activo else None
                     cal_g, es_perf = self._calidad_y_perfect(desvio, snap_p)
+                    self.registrar_pulso_ritmo(nombre, desvio, cal_g, es_perf)
                     if self.on_golpe:
                         self.on_golpe(nombre, cal_g)
                     if self.audio is not None:
                         self.audio.registrar_hit(real)
-                    golpe(nombre)
                     hito_res = self.registrar_golpe_perfect(es_perf)
                     if hito_res is not None and not self.dry_run:
                         ok_n, tot_n = hito_res
@@ -6681,6 +6887,8 @@ class Farmer:
                         self.estado = "en pausa"
                         self.log("!!! PPSSPP está MINIMIZADO: el emulador pierde el ritmo al minimizarse. "
                                  "Pausé el auto-farm y liberé el mando. Restaura la ventana y reanuda o vuelve a empezar.")
+                elif tiempo == 6 and gc_estaba_activo and self.comandos_hechos and (self.comandos_hechos % 20 == 0):
+                    gc.collect(0)
 
                 tiempo += 1
                 if tiempo >= self.tiempos_por_ciclo:
@@ -6701,7 +6909,7 @@ class Farmer:
                         fever_v = snap_v.get("fever_prob") if (snap_v and snap_v.get("senial_ok")) else None
                         corr_cmd = self._ultima_corr_pll_ms + self._ultima_corr_ia_ms
                         self._ultima_corr_ia_ms = 0.0
-                        self._prox_obj_real_s = objetivo + self.periodo_efectivo() + self.fase_ms / 1000.0
+                        self._prox_obj_real_s = (objetivo_ns / 1_000_000_000.0) + self.periodo_efectivo() + self.fase_ms / 1000.0
                         self.registrar_muestra_deriva(construir_muestra_deriva(c, audio_err, jitter_med, corr_cmd, fever_v))
                         if self.ia_activa and not self.dry_run:
                             self.ia.observar_comando(self, c, snap_v)
@@ -6744,16 +6952,20 @@ class Farmer:
                                 break
                             if self.horas and (time.perf_counter() - self.t_inicio) >= self.horas * 3600:
                                 break
-                objetivo += self.periodo_efectivo()
+                p_sig_ns = max(1, int(round(self.periodo_efectivo() * 1_000_000_000)))
+                objetivo_ns += p_sig_ns
                 if not self.pausado and not self.stop.is_set():
                     resincro_s = self._consumir_resincro_tempo()
                     if resincro_s != 0.0:
-                        objetivo += resincro_s
+                        objetivo_ns += int(round(resincro_s * 1_000_000_000))
                     else:
-                        objetivo += self._pll(objetivo + self.fase_ms / 1000.0)
+                        obj_pll_s = (objetivo_ns + int(round(self.fase_ms * 1_000_000))) / 1_000_000_000.0
+                        objetivo_ns += int(round(self._pll(obj_pll_s) * 1_000_000_000))
         except Exception as e:
             self.log(f"ERROR: {e}")
         finally:
+            if gc_estaba_activo and not gc.isenabled():
+                gc.enable()
             self._pausa_por_juego = False
             self.desconectar_pad()
             self._liberar_teclas_ventana_actual()
@@ -6890,6 +7102,7 @@ def cli(argv):
 
 # ============================================================ ventana tribal completa (Edición Final v5.3)
 def gui(dry_run=False):
+    configurar_prioridad_hilo(-1)
     habilitar_dpi_windows()
     import tkinter as tk
     from tkinter import ttk
@@ -7718,14 +7931,25 @@ def gui(dry_run=False):
 
     angulo = [0]
 
+    def _ui_oculta():
+        if _en_bandeja[0]:
+            return True
+        try:
+            return str(root.state()) in ("iconic", "withdrawn")
+        except Exception:
+            return False
+
     def animar_aros():
+        if _ui_oculta():
+            root.after(450, animar_aros)
+            return
         activos = [nombre for nombre, est in aro_estado.items() if est == "arcoiris"]
         if activos:
             angulo[0] = (angulo[0] + 14) % 360
             for nombre in activos:
                 for k, a in enumerate(arcos[nombre]):
                     tambores.itemconfig(a, start=(k * 60 + angulo[0]) % 360)
-            root.after(95, animar_aros)
+            root.after(100, animar_aros)
         else:
             root.after(350, animar_aros)
 
@@ -7746,6 +7970,78 @@ def gui(dry_run=False):
     lbl_perf_meta = tk.Label(box_perf, text="Récord: 0 · Tasa: 100%", bg=TARJETA_CLARA, fg=BORDE,
                              font=("Consolas", 8, "bold"), anchor="e")
     lbl_perf_meta.pack(side="right", padx=(4, 8), pady=3)
+
+    box_onda = tk.Frame(p4, bg="#160d07", highlightthickness=1, highlightbackground="#8b5d2c", bd=0)
+    box_onda.pack(fill="x", pady=(0, 5))
+    onda_top = tk.Frame(box_onda, bg="#22140b")
+    onda_top.pack(fill="x")
+    tk.Label(onda_top, text="Pulso en vivo (±8 ms)", bg="#22140b", fg="#ffd27a",
+             font=("Consolas", 8, "bold"), anchor="w").pack(side="left", padx=(6, 4), pady=2)
+    lbl_onda_meta = tk.Label(onda_top, text="Jitter 0.0ms · Pico 0.0ms · 0 saltos", bg="#22140b", fg="#8ae896",
+                             font=("Consolas", 8, "bold"), anchor="e")
+    lbl_onda_meta.pack(side="right", padx=(4, 6), pady=2)
+    cv_onda = tk.Canvas(box_onda, height=38, bg="#160d07", highlightthickness=0, bd=0)
+    cv_onda.pack(fill="x", padx=2, pady=(1, 2))
+    _onda_firma = [None]
+
+    def dibujar_onda_ritmo(forzar=False):
+        muestras = f.obtener_pulso_ritmo()
+        w = cv_onda.winfo_width()
+        h = cv_onda.winfo_height()
+        if w < 80 or h < 20:
+            return
+        ult_idx = muestras[-1]["idx"] if muestras else 0
+        firma = (w, h, len(muestras), ult_idx, bool(f.activo()))
+        if not forzar and firma == _onda_firma[0]:
+            return
+        _onda_firma[0] = firma
+        cv_onda.delete("all")
+        cy = h * 0.5
+        escala = (h * 0.42) / 8.0  # ±8 ms a escala completa
+
+        def py_o(ms_val):
+            v = max(-8.0, min(8.0, float(ms_val)))
+            return cy - v * escala
+
+        # Zona estable ±2 ms y umbral de micro-stutter ±4 ms
+        cv_onda.create_rectangle(0, py_o(2.0), w, py_o(-2.0), fill="#1b2b18", outline="")
+        for lim in (4.0, -4.0):
+            yl = py_o(lim)
+            cv_onda.create_line(0, yl, w, yl, fill="#6b4418", width=1, dash=(3, 3))
+        cv_onda.create_line(0, cy, w, cy, fill="#7c5b34", width=1)
+
+        if not muestras:
+            cv_onda.create_text(w * 0.5, cy, text="Esperando pulsos de compás...", fill="#8f724d", font=("Consolas", 8))
+            lbl_onda_meta.config(text="Jitter 0.0ms · Pico 0.0ms · 0 saltos", fg="#cbb47d")
+            return
+
+        slots = 32
+        rec = muestras[-slots:]
+        paso = max(4.0, (w - 14) / max(1, slots - 1))
+        x_ini = w - 7 - (len(rec) - 1) * paso
+        pts = []
+        for i, m in enumerate(rec):
+            d = float(m["desvio_ms"])
+            ad = abs(d)
+            x = x_ini + i * paso
+            y = py_o(d)
+            pts.extend((x, y))
+            col = "#ff5a5f" if ad >= 4.0 else ("#facc15" if ad > 1.8 else "#5ce08a")
+            cv_onda.create_line(x, cy, x, y, fill=col, width=3 if ad >= 4.0 else 2)
+            if ad >= 4.0 or i == len(rec) - 1:
+                r = 3.0 if ad >= 4.0 else 2.2
+                cv_onda.create_oval(x - r, y - r, x + r, y + r, fill=col, outline="#fff8e1" if i == len(rec) - 1 else "", width=1)
+        if len(pts) >= 4:
+            cv_onda.create_line(*pts, fill="#ffe08a", width=1.2)
+
+        est = evaluar_estabilidad_pulso(rec, umbral_stutter_ms=4.0, limite=slots)
+        col_m = "#ff6b6b" if est["estado"] == "stutter" else ("#ffd27a" if est["estado"] == "aviso" else "#8ae896")
+        lbl_onda_meta.config(
+            text=f"Jitter {est['rms_ms']:.1f}ms · Pico {est['pico_ms']:.1f}ms · {est['saltos']} saltos",
+            fg=col_m,
+        )
+
+    cv_onda.bind("<Configure>", lambda _e: dibujar_onda_ritmo(forzar=True))
 
     med_wrap = tk.Frame(p4, bg="#d8c690", highlightthickness=1, highlightbackground="#b89862", bd=0)
     med_wrap.pack(fill="x", pady=(2, 2))
@@ -8910,14 +9206,20 @@ def gui(dry_run=False):
         except Exception as e:
             cola.put(f"No se pudo leer la configuracion guardada: {e}")
     def poll_golpes():
+        oculta = _ui_oculta()
+        hubo = False
         try:
             while True:
                 nombre, calidad = golpes.get_nowait()
-                destello(nombre)
-                poner_aro(nombre, calidad)
+                hubo = True
+                if not oculta:
+                    destello(nombre)
+                    poner_aro(nombre, calidad)
         except queue.Empty:
             pass
-        root.after(30, poll_golpes)
+        if (hubo or _onda_firma[0] is None) and not oculta:
+            dibujar_onda_ritmo()
+        root.after(120 if (oculta or not f.activo()) else 35, poll_golpes)
 
     def etiqueta_log(m):
         if m.startswith(("ERROR", "!!!", "No se pudo", "Falta")):
@@ -9251,9 +9553,11 @@ def gui(dry_run=False):
         ui_cfg("sug", lbl_sug, text=(f"Sugerencia anti-deriva: BPM {sug:.3f}" if sug else
                                      "Aro: Arcoíris = alineado · Amarillo = casi fuera · Gris = impreciso"),
                fg=ROJO if sug else "#5a3a1e")
-        dibujar_grafica_deriva()
-        dibujar_grafica_progreso()
-        refrescar_auditoria()
+        if not _ui_oculta():
+            dibujar_onda_ritmo()
+            dibujar_grafica_deriva()
+            dibujar_grafica_progreso()
+            refrescar_auditoria()
         bandeja.actualizar_estado(
             activo=activo,
             pausado=f.pausado,
@@ -9261,7 +9565,7 @@ def gui(dry_run=False):
             crono_txt=crono_txt,
             habilidades=f.habilidades_subidas,
         )
-        root.after(220 if activo else 350, refrescar)
+        root.after(240 if activo else 380, refrescar)
 
     def cerrar():
         if _cerrando_gui[0]:
@@ -9350,7 +9654,7 @@ def gui(dry_run=False):
 _instancia = []
 
 
-def lanzar_gui():
+def lanzar_gui(gui_fn=None):
     habilitar_dpi_windows()
     if WIN:
         try:
@@ -9367,7 +9671,25 @@ def lanzar_gui():
                 return
         except Exception:
             pass
-    gui()
+    ui_err = [None]
+    objetivo_ui = gui_fn or gui
+
+    def _ejecutar_ui_baja_prioridad():
+        configurar_prioridad_hilo(-1)  # THREAD_PRIORITY_BELOW_NORMAL: UI fluida sin competir con el bucle rítmico
+        try:
+            objetivo_ui()
+        except BaseException as exc:
+            ui_err[0] = exc
+
+    hilo_ui = threading.Thread(target=_ejecutar_ui_baja_prioridad, name="patapon-ui-thread", daemon=False)
+    hilo_ui.start()
+    while hilo_ui.is_alive():
+        try:
+            hilo_ui.join(timeout=0.5)
+        except KeyboardInterrupt:
+            break
+    if ui_err[0] is not None:
+        raise ui_err[0]
 
 
 if __name__ == "__main__":

@@ -114,14 +114,14 @@ def _crear_acceso_directo_windows(destino_lnk, target_exe, work_dir, descripcion
     """Crea un acceso directo .lnk silencioso usando PowerShell COM WScript.Shell."""
     if sys.platform != "win32":
         return False
-    esc = lambda s: str(s).replace('"', '`"')
+    esc = lambda s: "'" + str(s).replace("'", "''") + "'"
     icono_final = icon_path if (icon_path and os.path.isfile(icon_path)) else target_exe
     ps = (
-        f'$s=(New-Object -COM WScript.Shell).CreateShortcut("{esc(destino_lnk)}");'
-        f'$s.TargetPath="{esc(target_exe)}";'
-        f'$s.WorkingDirectory="{esc(work_dir)}";'
-        f'$s.Description="{esc(descripcion)}";'
-        f'$s.IconLocation="{esc(icono_final)}";'
+        f'$s=(New-Object -COM WScript.Shell).CreateShortcut({esc(destino_lnk)});'
+        f'$s.TargetPath={esc(target_exe)};'
+        f'$s.WorkingDirectory={esc(work_dir)};'
+        f'$s.Description={esc(descripcion)};'
+        f'$s.IconLocation={esc(icono_final)};'
         f'$s.Save()'
     )
     r = subprocess.run(
