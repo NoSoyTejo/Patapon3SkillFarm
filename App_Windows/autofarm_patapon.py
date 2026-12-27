@@ -55,6 +55,7 @@ try:
         _ps_quote, _lanzar_script_reemplazo_windows, _extraer_zip_actualizacion,
         ejecutar_auto_actualizacion, iniciar_comprobacion_actualizaciones,
     )
+    from .logging_utils import info, warning, error, critical, set_output, LogRedirector, exception
 except ImportError:
     # Ejecutado directamente: python autofarm_patapon.py
     import os as _os, sys as _sys
@@ -74,6 +75,16 @@ except ImportError:
         _ps_quote, _lanzar_script_reemplazo_windows, _extraer_zip_actualizacion,
         ejecutar_auto_actualizacion, iniciar_comprobacion_actualizaciones,
     )
+    from logging_utils import info, warning, error, critical, set_output, LogRedirector, exception
+
+# --- Inicialización de logging estructurado --------------------------------
+info(f"=== Auto-farm Patapon 3 DXD v{VERSION} iniciado ===")
+info(f"Directorio base: {base_dir()}")
+info(f"Plataforma: {sys.platform} | Python: {sys.version.split()[0]}")
+
+# Redirigir stdout/stderr al logger para capturar prints no intencionados
+sys.stdout = LogRedirector("INFO")
+sys.stderr = LogRedirector("ERROR")
 
 if WIN:
     user32 = ctypes.windll.user32
@@ -7171,6 +7182,7 @@ def gui(dry_run=False):
     root.title(f"Auto-farm Patapon 3 DXD  v{VERSION} · Edición Final")
     aplicar_icono_ventana(root)
     root.configure(bg=FONDO)
+    info("GUI iniciado (modo dry_run=%s)" % dry_run)
     sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
     VW, VH = min(1330, sw - 24), min(880, sh - 52)
     root.geometry(f"{VW}x{VH}+{max(0, (sw - VW) // 2)}+{max(0, (sh - VH) // 2 - 12)}")
@@ -8424,6 +8436,29 @@ def gui(dry_run=False):
         if f.activo():
             cola.put("Ya está en marcha. Pulsa ¡Detener! primero.")
             return
+        # --- Validaciones previas -------------------------------------------
+        if not f.dry_run:
+            hwnd_ppsspp = buscar_ppsspp()
+            if not hwnd_ppsspp:
+                msg = ("No se detectó PPSSPP abierto. "
+                       "Abre PPSSPP con Patapon 3 DXD, desactiva 'Pausar cuando no esté enfocado', "
+                       "y vuelve a pulsar ¡EMPEZAR!.")
+                error(msg)
+                cola.put("ERROR: " + msg)
+                return
+            info(f"PPSSPP detectado (hwnd={hwnd_ppsspp}).")
+
+            if str(f.modo_mando).strip().lower() == "xbox":
+                try:
+                    import vgamepad  # noqa: F401
+                except ImportError:
+                    msg = ("Modo Xbox seleccionado pero falta la librería 'vgamepad'. "
+                           "Instala las dependencias (instalar_dependencias.bat) o cambia a 'Solo ventana PPSSPP'.")
+                    error(msg)
+                    cola.put("ERROR: " + msg)
+                    return
+                info("Modo mando virtual Xbox (ViGEmBus) habilitado.")
+        # --------------------------------------------------------------------
         _vaciar_cola_auto_perfil()
         cmds_ui = [c.get() for c in combos]
         cmds_perf = sanear_cmds_perfil((perfiles_estado.get(perfil_activo_estado[0]) or {}).get("cmds"))
@@ -8437,6 +8472,7 @@ def gui(dry_run=False):
         try:
             f.iniciar()
         except Exception as e:
+            error(f"Error al iniciar el farming: {e}")
             cola.put(f"ERROR: {e}")
 
     def probar():
@@ -8547,9 +8583,11 @@ def gui(dry_run=False):
                 cfg["github_repo"] = cfg_updates[1]
             with open(ruta_cfg, "w", encoding="utf-8") as fh:
                 json.dump(cfg, fh, ensure_ascii=False, indent=1)
+            info("Configuración guardada en autofarm_config.json.")
             if avisar:
                 cola.put(">>> Configuración guardada en autofarm_config.json.")
         except Exception as e:
+            error(f"No se pudo guardar la configuración: {e}")
             cola.put(f"No se pudo guardar la configuración: {e}")
 
     auto_detector = AutoDetectorPerfil(
@@ -9146,12 +9184,58 @@ def gui(dry_run=False):
             except Exception:
                 pass
 
+    def _config_por_defecto():
+        """Devuelve un diccionario con valores por defecto para la configuración."""
+        return {
+            "cmds": ["ataque", "marcha", "defensa"],
+            "veces": [1, 1, 1],
+            "bpm": 120.0,
+            "velocidad": 1.0,
+            "fase": 0,
+            "ciclos": 0,
+            "horas": 0.0,
+            "auto": True,
+            "ncmd": 2,
+            "audio": True,
+            "ia": True,
+            "sonido": False,
+            "sonido_opt_v2": True,
+            "habilidad": True,
+            "notif_windows": True,
+            "minimizar_bandeja": True,
+            "accion_habilidad": "pausar",
+            "modo_mando": "xbox",
+            "aislar_mando_juego": True,
+            "buscar_actualizaciones": True,
+            "auto_actualizar": True,
+            "github_repo": GITHUB_REPO_DEFAULT,
+            "auto_perfil": True,
+            "umbral_precision_base": 50,
+            "perfil_activo": "yarida",
+            "perfiles": {},
+            "e_ref_ms": None,
+            "aguante": [],
+        }
+
     def cargar_config():
+        cfg_existe = os.path.isfile(ruta_cfg)
         try:
             with open(ruta_cfg, encoding="utf-8") as fh:
                 c = json.load(fh)
-        except (OSError, ValueError):
-            return
+        except (OSError, ValueError) as exc:
+            if not cfg_existe:
+                info(f"No existe {ruta_cfg}; creando configuracion por defecto.")
+                c = _config_por_defecto()
+                try:
+                    with open(ruta_cfg, "w", encoding="utf-8") as fh:
+                        json.dump(c, fh, ensure_ascii=False, indent=1)
+                    info(f"Configuracion por defecto creada en {ruta_cfg}.")
+                except OSError as exc2:
+                    error(f"No se pudo crear {ruta_cfg}: {exc2}")
+                    return
+            else:
+                warning(f"Archivo de configuracion corrupto ({exc}); usando valores por defecto en memoria.")
+                c = _config_por_defecto()
         try:
             for i, cb in enumerate(combos):
                 if i < len(c.get("cmds", [])) and (c["cmds"][i] in COMANDOS or (i > 0 and c["cmds"][i] == "(ninguno)")):
@@ -9612,6 +9696,7 @@ def gui(dry_run=False):
             except Exception:
                 pass
             _instancia.clear()
+        info("GUI cerrado")
         root.destroy()
 
     root.protocol("WM_DELETE_WINDOW", cerrar)
