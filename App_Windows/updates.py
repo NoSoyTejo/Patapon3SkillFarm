@@ -32,7 +32,10 @@ _RE_GIT_REMOTE = re.compile(
 )
 
 
-def parsear_version(texto):
+from typing import Any, Dict, List, Optional, Tuple
+
+
+def parsear_version(texto: str) -> Optional[Tuple[Tuple[int, ...], bool]]:
     """Convierte una etiqueta de versión (ej. 'v5.4.0') en ((5, 4), es_final) o None."""
     if not isinstance(texto, str):
         return None
@@ -47,7 +50,7 @@ def parsear_version(texto):
     return (tuple(nums), es_final)
 
 
-def es_version_mas_nueva(actual, remota):
+def es_version_mas_nueva(actual: str, remota: str) -> bool:
     """Devuelve True si la versión remota es estrictamente superior a la actual."""
     p_act = parsear_version(actual)
     p_rem = parsear_version(remota)
@@ -60,7 +63,7 @@ def es_version_mas_nueva(actual, remota):
     return (not f_act) and f_rem
 
 
-def _repo_github_valido(texto):
+def _repo_github_valido(texto: str) -> Optional[str]:
     if not isinstance(texto, str):
         return None
     limpio = texto.strip().strip("/")
@@ -69,7 +72,7 @@ def _repo_github_valido(texto):
     return None
 
 
-def extraer_repo_git_local(inicio_dir=None):
+def extraer_repo_git_local(inicio_dir: Optional[str] = None) -> Optional[str]:
     """Intenta leer el slug owner/repo de GitHub desde .git/config si existe localmente."""
     raices = []
     for base in (inicio_dir or base_dir(), os.getcwd()):
@@ -120,7 +123,7 @@ def extraer_repo_git_local(inicio_dir=None):
     return None
 
 
-def resolver_repo_github(repo_cfg=None, inicio_dir=None):
+def resolver_repo_github(repo_cfg: Optional[str] = None, inicio_dir: Optional[str] = None) -> str:
     """Resuelve 'owner/repo' usando env, config, .git local o valor por defecto."""
     env_repo = _repo_github_valido(os.environ.get("AUTOFARM_GITHUB_REPO", ""))
     if env_repo:
@@ -144,7 +147,7 @@ _HOSTS_ACTUALIZACION_PERMITIDOS = (
 )
 
 
-def _url_actualizacion_segura(url):
+def _url_actualizacion_segura(url: str) -> bool:
     """Valida que la URL sea HTTPS y pertenezca a dominios oficiales de GitHub."""
     u = str(url or "").strip()
     if not u:
@@ -159,7 +162,7 @@ def _url_actualizacion_segura(url):
     return any(host == h or host.endswith("." + h) for h in _HOSTS_ACTUALIZACION_PERMITIDOS)
 
 
-def seleccionar_assets_release(data, repo_res=""):
+def seleccionar_assets_release(data: Dict[str, Any], repo_res: str = "") -> Dict[str, Any]:
     """Extrae URLs seguras de instalador Setup, ejecutable portable y ZIP de la Release."""
     setup_url = ""
     setup_nombre = ""
@@ -212,7 +215,7 @@ def seleccionar_assets_release(data, repo_res=""):
     }
 
 
-def buscar_actualizacion_github(version_actual=VERSION, repo=None, timeout=4.0, opener=None):
+def buscar_actualizacion_github(version_actual: str = VERSION, repo: Optional[str] = None, timeout: float = 4.0, opener: Any = None) -> Optional[Dict[str, Any]]:
     """Consulta GitHub Releases (/releases/latest) y devuelve info si hay nueva versión."""
     repo_res = resolver_repo_github(repo)
     api_url = f"https://api.github.com/repos/{repo_res}/releases/latest"
@@ -272,7 +275,12 @@ def _detectar_raiz_git_actual(inicio_dir=None):
     return None
 
 
-def planificar_estrategia_actualizacion(info, frozen=None, tiene_unins=None, tiene_git=None):
+def planificar_estrategia_actualizacion(
+    info: Dict[str, Any],
+    frozen: Optional[bool] = None,
+    tiene_unins: Optional[bool] = None,
+    tiene_git: Optional[bool] = None,
+) -> Tuple[str, str, str]:
     """Determina la estrategia óptima de auto-instalación según cómo se ejecuta la aplicación."""
     if not isinstance(info, dict):
         return "manual", "", ""
@@ -310,7 +318,13 @@ def planificar_estrategia_actualizacion(info, frozen=None, tiene_unins=None, tie
     return "manual", str(info.get("url") or ""), ""
 
 
-def descargar_archivo_actualizacion(url, destino, timeout=45.0, opener=None, progreso_fn=None):
+def descargar_archivo_actualizacion(
+    url: str,
+    destino: str,
+    timeout: float = 45.0,
+    opener: Any = None,
+    progreso_fn: Any = None,
+) -> int:
     """Descarga un archivo de Release validando HTTPS y reportando progreso en bytes."""
     if not _url_actualizacion_segura(url):
         raise ValueError("URL de actualización no permitida (solo enlaces HTTPS oficiales de GitHub).")
@@ -427,7 +441,13 @@ def _extraer_zip_actualizacion(ruta_zip, destino_app_dir):
     return actualizados
 
 
-def ejecutar_auto_actualizacion(info, log_fn=None, progreso_fn=None, opener=None, base_dir_fn=base_dir):
+def ejecutar_auto_actualizacion(
+    info: Dict[str, Any],
+    log_fn: Any = None,
+    progreso_fn: Any = None,
+    opener: Any = None,
+    base_dir_fn: Any = base_dir,
+) -> Dict[str, Any]:
     """Descarga e instala automáticamente la nueva versión según el entorno y prepara el reinicio."""
     modo, url_obj, nombre_obj = planificar_estrategia_actualizacion(info)
     if modo == "manual" or not url_obj:
@@ -555,7 +575,13 @@ def ejecutar_auto_actualizacion(info, log_fn=None, progreso_fn=None, opener=None
     return {"ok": False, "modo": "manual", "error": "Modo de actualización no compatible."}
 
 
-def iniciar_comprobacion_actualizaciones(al_encontrar, version_actual=VERSION, repo=None, timeout=4.0, opener=None):
+def iniciar_comprobacion_actualizaciones(
+    al_encontrar: Any,
+    version_actual: str = VERSION,
+    repo: Optional[str] = None,
+    timeout: float = 4.0,
+    opener: Any = None,
+) -> threading.Thread:
     """Lanza la comprobación de GitHub Releases en segundo plano sin bloquear el arranque."""
     def _tarea():
         try:

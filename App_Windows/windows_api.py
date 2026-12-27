@@ -6,6 +6,7 @@ Extraído de autofarm_patapon.py para aislar el código específico de Windows.
 import ctypes
 import os
 import sys
+from typing import Any, Optional
 
 WIN = sys.platform == "win32"
 
@@ -260,13 +261,13 @@ if WIN:
     kernel32.WaitForSingleObject.restype = ctypes.c_uint32
 
 
-def base_dir():
+def base_dir() -> str:
     if getattr(sys, "frozen", False):
         return os.path.dirname(sys.executable)
     return os.path.dirname(os.path.abspath(__file__))
 
 
-def ruta_icono_patapon():
+def ruta_icono_patapon() -> Optional[str]:
     """Devuelve la ruta existente de patapon_icon.ico o None."""
     candidatas = [
         os.path.join(getattr(sys, "_MEIPASS", ""), "patapon_icon.ico") if getattr(sys, "_MEIPASS", None) else "",
@@ -278,7 +279,7 @@ def ruta_icono_patapon():
     return None
 
 
-def habilitar_dpi_windows():
+def habilitar_dpi_windows() -> None:
     """Activa DPI Awareness en Windows 10/11 para fuentes y gráficos nítidos."""
     if not WIN:
         return
