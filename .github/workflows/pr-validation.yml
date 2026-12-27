@@ -1,0 +1,45 @@
+name: Validar Pull Request
+
+on:
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  validate:
+    name: Validar cambios
+    runs-on: windows-latest
+    steps:
+      - name: Descargar código
+        uses: actions/checkout@v4
+
+      - name: Configurar Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Cachear dependencias Python
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+            %LOCALAPPDATA%\pip\Cache
+          key: ${{ runner.os }}-pip-${{ hashFiles('App_Windows/requirements.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-pip-
+
+      - name: Instalar dependencias
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r App_Windows/requirements.txt
+
+      - name: Instalar dependencias de testing
+        run: |
+          python -m pip install pytest ruff
+
+      - name: Ejecutar tests unitarios
+        run: |
+          python -m pytest tests/ -v
+
+      - name: Linting con ruff
+        run: |
+          python -m ruff check App_Windows/ tests/

@@ -38,21 +38,43 @@ import webbrowser
 import zipfile
 from xml.sax.saxutils import escape as _xml_escape
 
-VERSION = "5.3"
-GITHUB_REPO_DEFAULT = "Patapon3SkillFarm/Patapon3SkillFarm"
+try:
+    # Ejecutado como paquete (import autofarm_patapon)
+    from .constants import VERSION, GITHUB_REPO_DEFAULT, BOTONES, TECLAS, COMANDOS, WIN
+    from .windows_api import (
+        base_dir, ruta_icono_patapon, habilitar_dpi_windows,
+        user32, kernel32, gdi32, shell32,
+        _RECT, _BITMAPINFOHEADER, _GUID, _NOTIFYICONDATAW, _FLASHWINFO,
+        _POINT, _MSG, _WNDPROC, _WNDCLASSEXW, _MEMORY_BASIC_INFORMATION,
+    )
+    from .updates import (
+        parsear_version, es_version_mas_nueva, resolver_repo_github,
+        _url_actualizacion_segura, seleccionar_assets_release,
+        buscar_actualizacion_github, planificar_estrategia_actualizacion,
+        descargar_archivo_actualizacion, _validar_cabecera_pe_exe,
+        _ps_quote, _lanzar_script_reemplazo_windows, _extraer_zip_actualizacion,
+        ejecutar_auto_actualizacion, iniciar_comprobacion_actualizaciones,
+    )
+except ImportError:
+    # Ejecutado directamente: python autofarm_patapon.py
+    import os as _os, sys as _sys
+    _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+    from constants import VERSION, GITHUB_REPO_DEFAULT, BOTONES, TECLAS, COMANDOS, WIN
+    from windows_api import (
+        base_dir, ruta_icono_patapon, habilitar_dpi_windows,
+        user32, kernel32, gdi32, shell32,
+        _RECT, _BITMAPINFOHEADER, _GUID, _NOTIFYICONDATAW, _FLASHWINFO,
+        _POINT, _MSG, _WNDPROC, _WNDCLASSEXW, _MEMORY_BASIC_INFORMATION,
+    )
+    from updates import (
+        parsear_version, es_version_mas_nueva, resolver_repo_github,
+        _url_actualizacion_segura, seleccionar_assets_release,
+        buscar_actualizacion_github, planificar_estrategia_actualizacion,
+        descargar_archivo_actualizacion, _validar_cabecera_pe_exe,
+        _ps_quote, _lanzar_script_reemplazo_windows, _extraer_zip_actualizacion,
+        ejecutar_auto_actualizacion, iniciar_comprobacion_actualizaciones,
+    )
 
-BOTONES = {"pata": "X", "pon": "B", "chaka": "Y", "don": "A"}
-TECLAS = {"pata": "a", "pon": "x", "chaka": "s", "don": "z"}
-
-COMANDOS = {
-    "ataque":   ["pon", "pon", "pata", "pon"],
-    "marcha":   ["pata", "pata", "pata", "pon"],
-    "defensa":  ["chaka", "chaka", "pata", "pon"],
-    "carga":    ["pon", "pon", "chaka", "chaka"],
-    "retirada": ["pon", "pata", "pon", "pata"],
-}
-
-WIN = sys.platform == "win32"
 if WIN:
     user32 = ctypes.windll.user32
     kernel32 = ctypes.windll.kernel32

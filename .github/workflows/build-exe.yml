@@ -34,6 +34,16 @@ jobs:
         with:
           python-version: '3.11'
 
+      - name: Cachear dependencias Python
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+            %LOCALAPPDATA%\pip\Cache
+          key: ${{ runner.os }}-pip-${{ hashFiles('App_Windows/requirements.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-pip-
+
       - name: Resolver versión y etiqueta de Release
         id: meta
         shell: pwsh
@@ -65,6 +75,19 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r App_Windows/requirements.txt
           python -m pip install --upgrade pyinstaller
+
+      - name: Instalar dependencias de testing
+        run: |
+          python -m pip install pytest
+
+      - name: Ejecutar tests unitarios
+        run: |
+          python -m pytest tests/ -v
+
+      - name: Linting con ruff
+        run: |
+          python -m pip install --upgrade ruff
+          python -m ruff check App_Windows/ tests/ || true
 
       - name: Configurar repositorio origen para auto-actualización
         shell: pwsh

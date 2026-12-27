@@ -94,3 +94,65 @@ crear_exe.bat
    - `Ctrl + Alt + Q` — Detener auto-farm
    - `Ctrl + Alt + F` — Marcar que se perdió el *Fever*
    - `Ctrl + Alt + G` — Confirmar que el *Fever* sigue bien
+
+---
+
+## Desarrollo y pruebas
+
+### Ejecutar desde el código fuente
+
+```bash
+# Instalar dependencias
+pip install -r App_Windows/requirements.txt
+
+# Ejecutar en modo consola
+python App_Windows/autofarm_patapon.py --help
+
+# Ejecutar interfaz gráfica
+python App_Windows/AutoFarm_Patapon.pyw
+```
+
+### Ejecutar tests unitarios
+
+```bash
+pip install pytest
+python -m pytest tests/ -v
+```
+
+### Variables de entorno
+
+| Variable | Descripción | Valor por defecto |
+|----------|-------------|-------------------|
+| `AUTOFARM_GITHUB_REPO` | Repositorio de GitHub para auto-actualización (`owner/repo`) | `NoSoyTejo/Patapon3SkillFarm` |
+
+### Estructura del código fuente
+
+```
+App_Windows/
+├── autofarm_patapon.py   # Punto de entrada principal (GUI + CLI)
+├── constants.py          # Constantes globales (versión, repo, comandos)
+├── windows_api.py        # Estructuras y bindings de ctypes para Windows
+├── updates.py            # Lógica de auto-actualización desde GitHub Releases
+├── AutoFarm_Patapon.pyw  # Lanzador GUI sin consola
+├── Instalador_Patapon.pyw # Asistente gráfico de instalación
+├── Instalador_Patapon.iss # Script Inno Setup 6
+├── crear_exe.bat         # Compilación con PyInstaller
+├── instalar_dependencias.bat # Instalación rápida de dependencias
+├── requirements.txt      # Dependencias Python
+├── patapon_icon.ico      # Icono de la aplicación
+└── LEEME.txt             # Guía rápida
+```
+
+---
+
+## Solución de problemas
+
+| Problema | Solución |
+|----------|----------|
+| `Python no se reconoce como comando` | Instala Python 3.10+ marcando **"Add Python to PATH"** durante la instalación. |
+| `Falta el módulo tkinter` | Reinstala Python marcando la opción **"tcl/tk and IDLE"**. |
+| `ViGEmBus no detectado` | Instala el driver desde [ViGEmBus Releases](https://github.com/nefarius/ViGEmBus/releases/latest) o usa el modo **Solo ventana PPSSPP**. |
+| `PPSSPP no se detecta` | Abre PPSSPP antes de iniciar el programa y desactiva **"Pausar cuando no esté enfocado"** en la configuración del emulador. |
+| `Teclas atascadas` | Pulsa `Ctrl + Alt + Q` para detener el auto-farm y liberar todas las teclas. |
+| `Auto-actualización no funciona` | Verifica que `AUTOFARM_GITHUB_REPO` apunte al repositorio correcto o usa el modo `git_pull` si ejecutas desde código clonado. |
+| `El .exe no inicia` | Asegúrate de tener instalado el driver ViGEmBus si usas modo mando virtual. |

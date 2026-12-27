@@ -1,0 +1,14 @@
+{
+  "buscar_actualizaciones": true,
+  "auto_actualizar": true,
+  "github_repo": "NoSoyTejo/Patapon3SkillFarm",
+  "velocidad_ppsspp": 1.0,
+  "modo_entrada": "ventana",
+  "secuencia_comandos": ["ataque", "marcha", "defensa"],
+  "mantener_fever": true,
+  "piloto_ia": true,
+  "sincronizar_audio": true,
+  "notificaciones_fever": true,
+  "umbral_precision": 50,
+  "turbo_ppsspp": 1.0
+}
