@@ -40,7 +40,9 @@ from xml.sax.saxutils import escape as _xml_escape
 
 try:
     # Ejecutado como paquete (import autofarm_patapon)
-    from .constants import VERSION, GITHUB_REPO_DEFAULT, BOTONES, TECLAS, COMANDOS, WIN
+    from .constants import (
+    VERSION, GITHUB_REPO_DEFAULT, BOTONES, TECLAS, COMANDOS, WIN, obtener_version,
+)
     from .windows_api import (
         base_dir, ruta_icono_patapon, habilitar_dpi_windows,
         user32, kernel32, gdi32, shell32,
@@ -60,7 +62,9 @@ except ImportError:
     # Ejecutado directamente: python autofarm_patapon.py
     import os as _os, sys as _sys
     _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
-    from constants import VERSION, GITHUB_REPO_DEFAULT, BOTONES, TECLAS, COMANDOS, WIN
+    from constants import (
+        VERSION, GITHUB_REPO_DEFAULT, BOTONES, TECLAS, COMANDOS, WIN, obtener_version,
+    )
     from windows_api import (
         base_dir, ruta_icono_patapon, habilitar_dpi_windows,
         user32, kernel32, gdi32, shell32,
@@ -78,7 +82,8 @@ except ImportError:
     from logging_utils import info, warning, error, critical, set_output, LogRedirector, exception
 
 # --- Inicialización de logging estructurado --------------------------------
-info(f"=== Auto-farm Patapon 3 DXD v{VERSION} iniciado ===")
+VERSION_REAL = obtener_version()
+info(f"=== Auto-farm Patapon 3 DXD v{VERSION_REAL} iniciado ===")
 info(f"Directorio base: {base_dir()}")
 info(f"Plataforma: {sys.platform} | Python: {sys.version.split()[0]}")
 
@@ -5703,14 +5708,29 @@ class Farmer:
             self.log(">>> Aislamiento desactivado: reanudando mando Xbox.")
 
     def _verificar_aislamiento_juego(self, ahora=None):
-        """En modo Xbox, desconecta temporalmente el mando virtual si enfocas otro juego."""
-        if self.dry_run or self.modo_mando != "xbox" or not self.aislar_mando_juego:
+        """En modo Xbox, desconecta temporalmente el mando virtual si enfocas otro juego.
+        También detiene el farming si PPSSPP se cierra completamente."""
+        if self.dry_run:
             return
         if ahora is None:
             ahora = time.monotonic()
         if ahora - self._t_ult_check_juego < 0.45:
             return
         self._t_ult_check_juego = ahora
+
+        # Verificar que PPSSPP siga abierto
+        hwnd_ppsspp, _, _ = self._buscar_ppsspp_fn()
+        if not hwnd_ppsspp and self.activo() and not self.pausado:
+            self.stop.set()
+            self.estado = "parado"
+            self.desconectar_pad()
+            self._liberar_teclas_ventana_actual()
+            self.detener_cronometro()
+            self.log("!!! PPSSPP se cerró. El auto-farm se ha detenido.")
+            return
+
+        if self.modo_mando != "xbox" or not self.aislar_mando_juego:
+            return
         otro, exe_j, tit_j = self._detectar_otro_juego_fn()
         if otro is True and not self.pausado:
             self.pausado = True
@@ -6995,7 +7015,16 @@ class Farmer:
                         obj_pll_s = (objetivo_ns + int(round(self.fase_ms * 1_000_000))) / 1_000_000_000.0
                         objetivo_ns += int(round(self._pll(obj_pll_s) * 1_000_000_000))
         except Exception as e:
-            self.log(f"ERROR: {e}")
+            msg = str(e)
+            if "PPSSPP" in msg or "ppsspp" in msg:
+                self.log(f"ERROR: PPSSPP se cerró o no responde: {msg}")
+                self.log("AVISO: El auto-farm se ha detenido porque PPSSPP ya no está disponible.")
+            elif "vgamepad" in msg.lower() or "vigem" in msg.lower():
+                self.log(f"ERROR: Problema con el mando virtual Xbox (ViGEmBus): {msg}")
+                self.log("AVISO: Verifica que el driver ViGEmBus esté instalado.")
+            else:
+                self.log(f"ERROR: {e}")
+                self.log(f"AVISO: Se detuvo el auto-farm inesperadamente: {msg}")
         finally:
             if gc_estaba_activo and not gc.isenabled():
                 gc.enable()
@@ -7179,7 +7208,7 @@ def gui(dry_run=False):
     f.on_golpe = lambda n, c: golpes.put((n, c))
 
     root = tk.Tk()
-    root.title(f"Auto-farm Patapon 3 DXD  v{VERSION} · Edición Final")
+    root.title(f"Auto-farm Patapon 3 DXD  v{VERSION_REAL} · Edición Final")
     aplicar_icono_ventana(root)
     root.configure(bg=FONDO)
     info("GUI iniciado (modo dry_run=%s)" % dry_run)
