@@ -141,9 +141,9 @@ class ModernGUI:
         # Iniciar bucles
         self._iniciar_bucles()
 
-    # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-    # CONSTRUCCIÓN DE LA INTERFAZ
-    # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    # CONSTRUCCIÓN DE LA INTERFAZ (TODO USO pack — sin mezclar con grid)
+    # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
     def _construir_interfaz(self):
         self._cabecera()
@@ -205,8 +205,8 @@ class ModernGUI:
         self.col_der.grid(row=0, column=2, sticky="nsew", padx=(8, 0))
 
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-    # COLUMNA IZQUIERDA — Perfiles y comandos
-    # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    # COLUMNA IZQUIERDA — Perfiles y comandos (TODO pack)
+    # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
     def _columna_izquierda(self):
         # Panel 1: Perfiles
@@ -215,21 +215,20 @@ class ModernGUI:
 
         frm = tk.Frame(tarj.cuerpo, bg=BG_SURFACE)
         frm.pack(fill="x")
-        frm.grid_columnconfigure(1, weight=1)
 
         tk.Label(frm, text="Perfil", bg=BG_SURFACE, fg=TEXT_SECONDARY,
-                 font=F_ETIQUETA).grid(row=0, column=0, sticky="w", padx=(0, 8))
+                 font=F_ETIQUETA).pack(side="left", padx=(0, 8))
 
         self.cb_perfil = ttk.Combobox(
             frm, textvariable=self.var_perfil_nombre,
             values=list(self.perfiles_estado.keys()), state="readonly",
             width=18, style="Modern.TCombobox", font=F_CUERPO
         )
-        self.cb_perfil.grid(row=0, column=1, sticky="ew", padx=(0, 8))
+        self.cb_perfil.pack(side="left", padx=(0, 8))
         self.cb_perfil.bind("<<ComboboxSelected>>", self._al_cambiar_perfil)
 
         btns = tk.Frame(frm, bg=BG_SURFACE)
-        btns.grid(row=0, column=2)
+        btns.pack(side="left")
         Boton(btns, "Aplicar", self._aplicar_perfil, "secundario",
               ancho_texto=8).pack(side="left", padx=(0, 4))
         Boton(btns, "Guardar", self._guardar_perfil, "exito",
@@ -259,17 +258,15 @@ class ModernGUI:
                                     highlightthickness=0)
         self.vis_canvas.pack(fill="x", pady=(0, 10))
 
-        self.slots_frame = tk.Frame(tarj2.cuerpo, bg=BG_SURFACE)
-        self.slots_frame.pack(fill="x")
-        for i in range(3):
-            self.slots_frame.grid_columnconfigure(1, weight=1)
-
-        # Indicador de instrucción (definir ANTES de dibujar secuencia)
+        # Indicador de instrucción (definir ANTES de construir slots)
         self.lbl_instruccion = tk.Label(
             tarj2.cuerpo, text="", bg=BG_SURFACE_LIGHT, fg=TEXT_SECONDARY,
             font=F_CUERPO_PEQ, anchor="w", justify="left", wraplength=340
         )
         self.lbl_instruccion.pack(fill="x", pady=(8, 0))
+
+        self.slots_frame = tk.Frame(tarj2.cuerpo, bg=BG_SURFACE)
+        self.slots_frame.pack(fill="x")
 
         self._construir_slots_comando()
 
@@ -285,12 +282,10 @@ class ModernGUI:
         for i in range(3):
             fila = tk.Frame(self.slots_frame, bg=BG_SURFACE_LIGHT,
                             highlightthickness=1, highlightbackground=BORDER_SUBTLE)
-            fila.grid(row=i, column=0, sticky="ew", pady=(0, 5), padx=2)
-            fila.grid_columnconfigure(1, weight=1)
+            fila.pack(fill="x", pady=(0, 5), padx=2)
 
             tk.Label(fila, text=f"Comando {i + 1}", bg=BG_SURFACE_LIGHT,
-                     fg=TEXT_SECONDARY, font=F_ETIQUETA).grid(
-                         row=0, column=0, sticky="w", padx=8, pady=4)
+                     fg=TEXT_SECONDARY, font=F_ETIQUETA).pack(side="left", padx=8, pady=4)
 
             valores = list(COMANDOS) if i == 0 else ["(ninguno)"] + list(COMANDOS)
             c = ttk.Combobox(
@@ -298,20 +293,20 @@ class ModernGUI:
                 width=14, style="Modern.TCombobox", font=F_CUERPO
             )
             c.set(comandos_iniciales[i])
-            c.grid(row=0, column=1, sticky="ew", padx=4, pady=4)
+            c.pack(side="left", padx=4, pady=4)
             c.bind("<<ComboboxSelected>>", self._al_cambiar_comando)
             self.combos.append(c)
 
             # Dot visual del tambor
             dc = tk.Canvas(fila, width=20, height=16, bg=BG_SURFACE_LIGHT,
                            highlightthickness=0)
-            dc.grid(row=0, column=2, padx=6)
+            dc.pack(side="left", padx=6)
             self.dot_cvs.append(dc)
 
             # Rol
             rl = tk.Label(fila, text="", bg=BG_SURFACE_LIGHT, fg=TEXT_MUTED,
-                          font=F_CUERPO_PEQ, width=10, anchor="e")
-            rl.grid(row=0, column=3, padx=8)
+                          font=F_CUERPO_PEQ, width=10)
+            rl.pack(side="left", padx=8)
             self.role_lbls.append(rl)
 
         self.vis_canvas.bind("<Configure>", lambda _e: self._dibujar_secuencia())
@@ -333,21 +328,19 @@ class ModernGUI:
             pass
 
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-    # COLUMNA CENTRO — Ajustes de batalla
+    # COLUMNA CENTRO — Ajustes de batalla (TODO pack)
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
     def _columna_centro(self):
-        # Métricas rápidas
+        # Métricas rápidas (usando pack, no grid)
         met = tk.Frame(self.col_med, bg=BG_BASE)
         met.pack(fill="x", pady=(0, 12))
-        met.grid_columnconfigure(0, weight=1)
-        met.grid_columnconfigure(1, weight=1)
 
         self.met_prec = PanelMetrica(met, "Precisión IA", "100%", COLOR_OK)
-        self.met_prec.grid(row=0, column=0, sticky="ew", padx=(0, 6))
+        self.met_prec.pack(side="left", fill="x", expand=True, padx=(0, 6))
 
         self.met_bpm = PanelMetrica(met, "BPM", "120", ACCENT_GOLD)
-        self.met_bpm.grid(row=0, column=1, sticky="ew", padx=(6, 0))
+        self.met_bpm.pack(side="left", fill="x", expand=True, padx=(6, 0))
 
         # Panel: Ajustes
         tarj = Tarjeta(self.col_med, "Ajustes de Batalla")
@@ -389,16 +382,14 @@ class ModernGUI:
 
         fila_btns = tk.Frame(tarj_ctrl.cuerpo, bg=BG_SURFACE)
         fila_btns.pack(fill="x")
-        fila_btns.grid_columnconfigure(0, weight=1)
-        fila_btns.grid_columnconfigure(1, weight=1)
 
         Boton(fila_btns, "Detener", self._detener, "peligro",
-              ancho_texto=10).grid(row=0, column=0, padx=(0, 4))
+              ancho_texto=10).pack(side="left", padx=(0, 4))
         Boton(fila_btns, "Probar", self._probar, "secundario",
-              ancho_texto=10).grid(row=0, column=1, padx=(4, 0))
+              ancho_texto=10).pack(side="left", padx=(4, 0))
 
-    # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-    # COLUMNA DERECHA — IA, visión, logs
+    # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    # COLUMNA DERECHA — IA, visión, logs (TODO pack)
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
     def _columna_derecha(self):
@@ -454,7 +445,7 @@ class ModernGUI:
         self.texto_log.config(yscrollcommand=sb_log.set)
 
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-    # PIE DE PÁGINA
+    # PIE DE PÁGINA (pack)
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
     def _pie(self):
