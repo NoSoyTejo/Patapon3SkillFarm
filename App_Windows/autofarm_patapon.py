@@ -62,6 +62,18 @@ except ImportError:
     # Ejecutado directamente: python autofarm_patapon.py
     import os as _os, sys as _sys
     _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+    _modulos_faltantes = []
+    for _m in ("constants", "windows_api", "updates", "logging_utils"):
+        try:
+            __import__(_m)
+        except ImportError:
+            _modulos_faltantes.append(_m + ".py")
+    if _modulos_faltantes:
+        _lista = "\n  - ".join(_modulos_faltantes)
+        raise ImportError(
+            f"Faltan los siguientes archivos obligatorios junto a autofarm_patapon.py:\n  - {_lista}\n"
+            "Copia todos los archivos de la carpeta App_Windows/ al mismo directorio."
+        )
     from constants import (
         VERSION, GITHUB_REPO_DEFAULT, BOTONES, TECLAS, COMANDOS, WIN, obtener_version,
     )
