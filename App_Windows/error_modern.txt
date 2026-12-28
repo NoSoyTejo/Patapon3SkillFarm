@@ -1,0 +1,16 @@
+Traceback (most recent call last):
+  File "E:\Cloude\App_Windows\launch_modern.pyw", line 13, in <module>
+    lanzar_gui_moderna(dry_run=False)
+  File "E:\Cloude\App_Windows\modern_gui.py", line 576, in lanzar_gui_moderna
+    app = ModernGUI(dry_run=dry_run)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\Cloude\App_Windows\modern_gui.py", line 86, in __init__
+    self._construir_interfaz()
+  File "E:\Cloude\App_Windows\modern_gui.py", line 101, in _construir_interfaz
+    self._columna_izquierda()
+  File "E:\Cloude\App_Windows\modern_gui.py", line 217, in _columna_izquierda
+    self._construir_slots_comando()
+  File "E:\Cloude\App_Windows\modern_gui.py", line 252, in _construir_slots_comando
+    c.bind("<<ComboboxSelected>>", self._al_cambiar_comando)
+                                   ^^^^^^^^^^^^^^^^^^^^^^^^
+AttributeError: 'ModernGUI' object has no attribute '_al_cambiar_comando'

@@ -267,8 +267,17 @@ class ModernGUI:
         self.vis_canvas.bind("<Configure>", lambda _e: self._dibujar_secuencia())
         for c in self.combos:
             c.bind("<FocusOut>", lambda _e: self._dibujar_secuencia())
+            c.bind("<KeyRelease>", lambda _e: self.root.after_idle(self._al_cambiar_comando))
 
         self._dibujar_secuencia()
+
+    def _al_cambiar_comando(self, _e=None):
+        """Se ejecuta cuando el usuario cambia un comando en el desplegable."""
+        cmds = [c.get() for c in self.combos if c.get() in COMANDOS]
+        if not cmds:
+            cmds = ["ataque"]
+        self._dibujar_secuencia()
+        self._agregar_log(f"Secuencia actualizada: {', '.join(cmds)}")
 
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     # COLUMNA CENTRO — Ajustes de batalla
