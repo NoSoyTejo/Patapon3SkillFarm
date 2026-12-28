@@ -36,8 +36,9 @@ from app_theme import (
     BTN_SUCCESS_BG, BTN_SUCCESS_HOVER, BTN_SUCCESS_TEXT,
     F_TITULO, F_SUBTITULO, F_CUERPO, F_CUERPO_PEQ, F_ETIQUETA,
     F_NUMERO, F_NUMERO_PEQ, F_ESTADO,
-    COLOR_POR_COMANDO, COLOR_POR_ESTADO, color_para_comando,
-    color_para_estado, mezclar, inicializar_estilos,
+    COLOR_POR_COMANDO, COLOR_POR_ESTADO, COLOR_POR_SECUENCIA,
+    color_para_comando, color_para_estado, color_para_secuencia,
+    mezclar, inicializar_estilos,
     Tarjeta, Boton, Interruptor, IndicadorEstado, CampoEntrada, PanelMetrica,
 )
 
@@ -465,7 +466,7 @@ class ModernGUI:
 
         for i, nombre in enumerate(cmds_activos):
             y0 = 28 + i * 52
-            color_cmd, _ = COLOR_POR_COMANDO[nombre]
+            color_cmd = color_para_secuencia(nombre)
 
             # Fondo del comando
             self.vis_canvas.create_rectangle(8, y0, ancho - 8, y0 + 44,

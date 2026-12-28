@@ -87,6 +87,19 @@ COLOR_POR_COMANDO: Dict[str, Tuple[str, str]] = {
     "don":    (ACCENT_SKY, ACCENT_SKY_DARK),
 }
 
+# Colores por comando de secuencia completa (usado en la UI de redobles)
+COLOR_POR_SECUENCIA: Dict[str, str] = {
+    "ataque":   ACCENT_EMBER,    # rojo-anaranjado (ofensiva)
+    "marcha":   ACCENT_LEAF,     # verde (avance)
+    "defensa":  ACCENT_SUN,      # amarillo sol (guardia)
+    "carga":    ACCENT_SKY,      # azul cielo (energía)
+    "retirada": "#b874d8",       # púrpura (evasión)
+}
+
+def color_para_secuencia(nombre: str) -> str:
+    """Devuelve el color asociado a un comando de secuencia completo."""
+    return COLOR_POR_SECUENCIA.get(nombre, TEXT_SECONDARY)
+
 COLOR_POR_ESTADO: Dict[str, str] = {
     "esperando": TEXT_MUTED,
     "farmeando": COLOR_OK,
