@@ -1,46 +1,64 @@
 # -*- coding: utf-8 -*-
 """
 Interfaz moderna y profesional para Auto-farm Patapon 3 DXD.
-Usa app_theme.py para componentes visuales refinados, manteniendo toda la
-lógica de autofarm_patapon.py (Farmer, AudioSync, VisionSensor, IA, etc.).
+Usa app_theme.py para componentes visuales refinados.
 """
 import os
 import sys
 import threading
 import tkinter as tk
-from tkinter import ttk
+from tkinter import ttk, messagebox
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from autofarm_patapon import (
-    VERSION, VERSION_REAL, GITHUB_REPO_DEFAULT,
-    COMANDOS, TECLAS, BOTONES, WIN,
-    Farmer, AudioSync, VisionSensor, MonitorMemoriaPPSSPP,
-    AutoDetectorPerfil, CerebroIA, DetectorHabilidad,
-    perfiles_por_defecto, sanear_bpm, sanear_velocidad, sanear_fase,
-    parsear_secuencia, construir_muestra_deriva, calcular_precision_ia,
-    evaluar_estabilidad_pulso, base_dir, buscar_ppsspp_info,
-    iniciar_comprobacion_actualizaciones, resolver_repo_github,
-    info, warning, error,
-)
-from app_theme import (
-    BG_BASE, BG_SURFACE, BG_SURFACE_LIGHT, BG_PANEL,
-    BORDER_SUBTLE, BORDER_FOCUS, BORDER_ERROR,
-    TEXT_PRIMARY, TEXT_SECONDARY, TEXT_MUTED, TEXT_ON_ACCENT,
-    ACCENT_GOLD, ACCENT_GOLD_DARK, ACCENT_EMBER, ACCENT_LEAF,
-    ACCENT_SUN, ACCENT_SKY,
-    COLOR_OK, COLOR_WARN, COLOR_ERROR, COLOR_INFO,
-    BTN_PRIMARY_BG, BTN_PRIMARY_HOVER, BTN_PRIMARY_TEXT,
-    BTN_SECONDARY_BG, BTN_SECONDARY_HOVER, BTN_SECONDARY_TEXT,
-    BTN_DANGER_BG, BTN_DANGER_HOVER, BTN_DANGER_TEXT,
-    BTN_SUCCESS_BG, BTN_SUCCESS_HOVER, BTN_SUCCESS_TEXT,
-    F_TITULO, F_SUBTITULO, F_CUERPO, F_CUERPO_PEQ, F_ETIQUETA,
-    F_NUMERO, F_NUMERO_PEQ, F_ESTADO,
-    COLOR_POR_COMANDO, COLOR_POR_ESTADO, COLOR_POR_SECUENCIA,
-    color_para_comando, color_para_estado, color_para_secuencia,
-    mezclar, inicializar_estilos,
-    Tarjeta, Boton, Interruptor, IndicadorEstado, CampoEntrada, PanelMetrica,
-)
+# ── Importar módulos con manejo de errores claro ──────────────────────────
+try:
+    from autofarm_patapon import (
+        VERSION, VERSION_REAL, GITHUB_REPO_DEFAULT,
+        COMANDOS, TECLAS, BOTONES, WIN,
+        Farmer, AudioSync, VisionSensor, MonitorMemoriaPPSSPP,
+        AutoDetectorPerfil, CerebroIA, DetectorHabilidad,
+        perfiles_por_defecto, sanear_bpm, sanear_velocidad, sanear_fase,
+        parsear_secuencia, construir_muestra_deriva, calcular_precision_ia,
+        evaluar_estabilidad_pulso, base_dir, buscar_ppsspp_info,
+        iniciar_comprobacion_actualizaciones, resolver_repo_github,
+        info, warning, error,
+    )
+except ImportError as exc:
+    messagebox.showerror(
+        "Error de importación",
+        f"No se pudo importar autofarm_patapon.py:\n{exc}\n\n"
+        "Asegúrate de que todos los archivos estén en la misma carpeta:\n"
+        "  autofarm_patapon.py\n  constants.py\n  windows_api.py\n  updates.py\n  logging_utils.py"
+    )
+    sys.exit(1)
+
+try:
+    from app_theme import (
+        BG_BASE, BG_SURFACE, BG_SURFACE_LIGHT, BG_PANEL,
+        BORDER_SUBTLE, BORDER_FOCUS, BORDER_ERROR,
+        TEXT_PRIMARY, TEXT_SECONDARY, TEXT_MUTED, TEXT_ON_ACCENT,
+        ACCENT_GOLD, ACCENT_GOLD_DARK, ACCENT_EMBER, ACCENT_LEAF,
+        ACCENT_SUN, ACCENT_SKY,
+        COLOR_OK, COLOR_WARN, COLOR_ERROR, COLOR_INFO,
+        BTN_PRIMARY_BG, BTN_PRIMARY_HOVER, BTN_PRIMARY_TEXT,
+        BTN_SECONDARY_BG, BTN_SECONDARY_HOVER, BTN_SECONDARY_TEXT,
+        BTN_DANGER_BG, BTN_DANGER_HOVER, BTN_DANGER_TEXT,
+        BTN_SUCCESS_BG, BTN_SUCCESS_HOVER, BTN_SUCCESS_TEXT,
+        F_TITULO, F_SUBTITULO, F_CUERPO, F_CUERPO_PEQ, F_ETIQUETA,
+        F_NUMERO, F_NUMERO_PEQ, F_ESTADO, F_MONO,
+        COLOR_POR_COMANDO, COLOR_POR_ESTADO, COLOR_POR_SECUENCIA,
+        color_para_comando, color_para_estado, color_para_secuencia,
+        mezclar, inicializar_estilos,
+        Tarjeta, Boton, Interruptor, IndicadorEstado, CampoEntrada, PanelMetrica,
+    )
+except ImportError as exc:
+    messagebox.showerror(
+        "Error de importación",
+        f"No se pudo importar app_theme.py:\n{exc}\n\n"
+        "Asegúrate de que app_theme.py esté en la misma carpeta."
+    )
+    sys.exit(1)
 
 import queue
 
@@ -50,24 +68,45 @@ class ModernGUI:
 
     def __init__(self, dry_run: bool = False):
         self.dry_run = dry_run
+
+        # Crear ventana principal
         self.root = tk.Tk()
         self.root.title(f"Auto-farm Patapon 3 DXD  v{VERSION_REAL} · Edición Profesional")
         self.root.configure(bg=BG_BASE)
         self.root.minsize(1100, 700)
 
-        inicializar_estilos(self.root)
+        # Aplicar estilos
+        try:
+            inicializar_estilos(self.root)
+        except Exception as exc:
+            print(f"Aviso: no se pudieron aplicar estilos TTK: {exc}")
 
-        # Estado
+        # Estado y colas
         self.cola = queue.Queue()
         self.acciones = queue.Queue()
         self.golpes = queue.Queue()
 
-        self.f = Farmer(log=lambda m: self.cola.put(str(m)))
-        self.f.dry_run = dry_run
-        self.f.on_golpe = lambda n, c: self.golpes.put((n, c))
+        # Instanciar Farmer
+        try:
+            self.f = Farmer(log=lambda m: self.cola.put(str(m)))
+            self.f.dry_run = dry_run
+            self.f.on_golpe = lambda n, c: self.golpes.put((n, c))
+        except Exception as exc:
+            messagebox.showerror(
+                "Error al inicializar el motor",
+                f"No se pudo crear el Farmer:\n{exc}"
+            )
+            self.root.destroy()
+            sys.exit(1)
 
-        self.perfiles_estado = perfiles_por_defecto()
-        self.perfil_activo = [next(iter(self.perfiles_estado))]
+        # Perfiles
+        try:
+            self.perfiles_estado = perfiles_por_defecto()
+            self.perfil_activo = [next(iter(self.perfiles_estado))]
+        except Exception as exc:
+            self.perfiles_estado = {}
+            self.perfil_activo = ["ninguno"]
+
         self.var_perfil_nombre = tk.StringVar(value=self.perfil_activo[0])
         self.var_auto_perfil = tk.BooleanVar(value=True)
         self.var_auto_bpm = tk.BooleanVar(value=True)
@@ -82,28 +121,36 @@ class ModernGUI:
         self.combos = []
         self.dot_cvs = []
         self.role_lbls = []
-        self._ultimos_cmds = [[c for c in ("ataque", "marcha", "defensa")]]
+        self._ultimos_cmds = [["ataque", "marcha", "defensa"]]
 
-        self._construir_interfaz()
+        # Construir interfaz
+        try:
+            self._construir_interfaz()
+        except Exception as exc:
+            messagebox.showerror(
+                "Error al construir la interfaz",
+                f"Ocurrió un error construyendo la UI:\n{exc}\n\n"
+                "Consulta el archivo error_modern.log para más detalles."
+            )
+            with open("error_modern.log", "w", encoding="utf-8") as fh:
+                import traceback
+                fh.write(traceback.format_exc())
+            self.root.destroy()
+            sys.exit(1)
+
+        # Iniciar bucles
         self._iniciar_bucles()
 
-    # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     # CONSTRUCCIÓN DE LA INTERFAZ
-    # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
     def _construir_interfaz(self):
-        # Cabecera
         self._cabecera()
-
-        # Contenedor principal con scroll
         self._contenedor_principal()
-
-        # Columnas
         self._columna_izquierda()
         self._columna_centro()
         self._columna_derecha()
-
-        # Pie de página
         self._pie()
 
     def _cabecera(self):
@@ -111,10 +158,13 @@ class ModernGUI:
         cab.pack(fill="x", padx=0, pady=0)
 
         # Gradiente de fondo simple
-        for i in range(100):
-            t = i / 100
-            c = mezclar("#1a0f07", "#2d1b0e", t)
-            cab.create_line(0, i, 2000, i, fill=c)
+        try:
+            for i in range(100):
+                t = i / 100
+                c = mezclar("#1a0f07", "#2d1b0e", t)
+                cab.create_line(0, i, 2000, i, fill=c)
+        except Exception:
+            cab.configure(bg=BG_BASE)
 
         # Sol Patapon
         cab.create_oval(840, 5, 930, 95, fill="#f5b849", outline="#fbd36b", width=1)
@@ -154,9 +204,9 @@ class ModernGUI:
         self.col_der = tk.Frame(wrap, bg=BG_BASE)
         self.col_der.grid(row=0, column=2, sticky="nsew", padx=(8, 0))
 
-    # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     # COLUMNA IZQUIERDA — Perfiles y comandos
-    # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
     def _columna_izquierda(self):
         # Panel 1: Perfiles
@@ -191,7 +241,6 @@ class ModernGUI:
             font=F_CUERPO_PEQ, anchor="w", justify="left"
         )
         self.lbl_perfil_resumen.pack(fill="x", padx=2, pady=(8, 0))
-
         self._actualizar_resumen_perfil()
 
         # Auto-detectar
@@ -278,11 +327,14 @@ class ModernGUI:
         if not cmds:
             cmds = ["ataque"]
         self._dibujar_secuencia()
-        self._agregar_log(f"Secuencia actualizada: {', '.join(cmds)}")
+        try:
+            self._agregar_log(f"Secuencia actualizada: {', '.join(cmds)}")
+        except Exception:
+            pass
 
-    # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     # COLUMNA CENTRO — Ajustes de batalla
-    # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
     def _columna_centro(self):
         # Métricas rápidas
@@ -345,9 +397,9 @@ class ModernGUI:
         Boton(fila_btns, "Probar", self._probar, "secundario",
               ancho_texto=10).grid(row=0, column=1, padx=(4, 0))
 
-    # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     # COLUMNA DERECHA — IA, visión, logs
-    # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
     def _columna_derecha(self):
         # Panel: Estado del sistema
@@ -401,9 +453,9 @@ class ModernGUI:
         sb_log.pack(side="right", fill="y")
         self.texto_log.config(yscrollcommand=sb_log.set)
 
-    # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     # PIE DE PÁGINA
-    # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
     def _pie(self):
         pie = tk.Frame(self.root, bg=BG_PANEL, height=32)
@@ -415,14 +467,17 @@ class ModernGUI:
         tk.Label(pie, text="NoSoyTejo/Patapon3SkillFarm", bg=BG_PANEL,
                  fg=ACCENT_GOLD, font=F_CUERPO_PEQ, cursor="hand2").pack(side="left", pady=6)
 
-    # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     # LÓGICA DE INTERFAZ
-    # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
     def _iniciar_bucles(self):
-        self.root.after(100, self._procesar_cola)
-        self.root.after(1000, self._verificar_ppsspp)
-        self.root.after(2000, self._dibujar_secuencia)
+        try:
+            self.root.after(100, self._procesar_cola)
+            self.root.after(1000, self._verificar_ppsspp)
+            self.root.after(2000, self._dibujar_secuencia)
+        except Exception:
+            pass
 
     def _procesar_cola(self):
         try:
@@ -431,69 +486,102 @@ class ModernGUI:
                 self._agregar_log(msg)
         except queue.Empty:
             pass
-        self.root.after(100, self._procesar_cola)
+        except Exception:
+            pass
+        try:
+            self.root.after(100, self._procesar_cola)
+        except Exception:
+            pass
 
     def _agregar_log(self, texto: str):
-        self.texto_log.config(state="normal")
-        self.texto_log.insert("end", f">>> {texto}\n")
-        self.texto_log.see("end")
-        self.texto_log.config(state="disabled")
+        try:
+            self.texto_log.config(state="normal")
+            self.texto_log.insert("end", f">>> {texto}\n")
+            self.texto_log.see("end")
+            self.texto_log.config(state="disabled")
+        except Exception:
+            pass
 
     def _verificar_ppsspp(self):
-        hwnd, titulo, minimizada = buscar_ppsspp_info()
-        if hwnd:
-            self.indic_ppsspp.establecer_estado("farmeando", f"PPSSPP: {titulo[:30]}")
-            if minimizada:
-                self.indic_ppsspp.label.config(fg=COLOR_WARN)
-        else:
-            self.indic_ppsspp.establecer_estado("esperando", "PPSSPP no detectado")
-        self.root.after(2000, self._verificar_ppsspp)
+        try:
+            hwnd, titulo, minimizada = buscar_ppsspp_info()
+            if hwnd:
+                self.indic_ppsspp.establecer_estado("farmeando", f"PPSSPP: {titulo[:30]}")
+                if minimizada:
+                    self.indic_ppsspp.label.config(fg=COLOR_WARN)
+            else:
+                self.indic_ppsspp.establecer_estado("esperando", "PPSSPP no detectado")
+        except Exception:
+            pass
+        try:
+            self.root.after(2000, self._verificar_ppsspp)
+        except Exception:
+            pass
 
     def _dibujar_secuencia(self):
-        self.vis_canvas.delete("all")
+        try:
+            self.vis_canvas.delete("all")
+        except Exception:
+            return
+
         cmds_activos = [c.get() for c in self.combos if c.get() in COMANDOS]
         if not cmds_activos:
             cmds_activos = ["ataque"]
 
-        ancho = max(300, self.vis_canvas.winfo_width() or 360)
+        try:
+            ancho = max(300, self.vis_canvas.winfo_width() or 360)
+        except Exception:
+            ancho = 360
         alto = 40 + len(cmds_activos) * 52
 
-        self.vis_canvas.config(height=alto)
+        try:
+            self.vis_canvas.config(height=alto)
+        except Exception:
+            pass
 
         # Título
-        self.vis_canvas.create_text(8, 8, text="Secuencia de Redoble",
-                                    anchor="w", font=F_ETIQUETA, fill=ACCENT_GOLD)
+        try:
+            self.vis_canvas.create_text(8, 8, text="Secuencia de Redoble",
+                                        anchor="w", font=F_ETIQUETA, fill=ACCENT_GOLD)
+        except Exception:
+            pass
 
         for i, nombre in enumerate(cmds_activos):
             y0 = 28 + i * 52
-            color_cmd = color_para_secuencia(nombre)
+            try:
+                color_cmd = color_para_secuencia(nombre)
+            except Exception:
+                color_cmd = TEXT_SECONDARY
 
-            # Fondo del comando
-            self.vis_canvas.create_rectangle(8, y0, ancho - 8, y0 + 44,
-                                             fill=mezclar(color_cmd, BG_BASE, 0.85),
-                                             outline=color_cmd, width=2)
-
-            # Icono del comando
-            self.vis_canvas.create_oval(14, y0 + 8, 34, y0 + 28,
-                                        fill=color_cmd, outline="white", width=2)
-
-            # Nombre y patrón
-            self.vis_canvas.create_text(44, y0 + 14, text=f"#{i + 1} {nombre.upper()}",
-                                        anchor="w", font=F_ETIQUETA, fill=TEXT_PRIMARY)
-            self.vis_canvas.create_text(44, y0 + 32, text=" · ".join(COMANDOS[nombre]).upper(),
-                                        anchor="w", font=F_NUMERO_PEQ, fill=TEXT_SECONDARY)
+            try:
+                self.vis_canvas.create_rectangle(8, y0, ancho - 8, y0 + 44,
+                                                 fill=mezclar(color_cmd, BG_BASE, 0.85),
+                                                 outline=color_cmd, width=2)
+                self.vis_canvas.create_oval(14, y0 + 8, 34, y0 + 28,
+                                            fill=color_cmd, outline="white", width=2)
+                self.vis_canvas.create_text(44, y0 + 14, text=f"#{i + 1} {nombre.upper()}",
+                                            anchor="w", font=F_ETIQUETA, fill=TEXT_PRIMARY)
+                self.vis_canvas.create_text(44, y0 + 32,
+                                            text=" · ".join(COMANDOS[nombre]).upper(),
+                                            anchor="w", font=F_NUMERO_PEQ,
+                                            fill=TEXT_SECONDARY)
+            except Exception:
+                pass
 
         # Instrucción
-        n0 = COMANDOS[cmds_activos[0]][0]
-        tecla = TECLAS[n0].upper()
-        self.lbl_instruccion.config(
-            text=f"Al empezar en PPSSPP, toca TÚ los primeros comandos (empieza con {n0.upper()}, "
-                 f"tecla {tecla}). El programa continúa con mando virtual Xbox."
-        )
+        try:
+            n0 = COMANDOS[cmds_activos[0]][0]
+            tecla = TECLAS[n0].upper()
+            self.lbl_instruccion.config(
+                text=f"Al empezar en PPSSPP, toca TÚ los primeros comandos (empieza con {n0.upper()}, "
+                     f"tecla {tecla}). El programa continúa con mando virtual Xbox."
+            )
+        except Exception:
+            pass
 
-    # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     # ACCIONES
-    # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
     def _empezar(self):
         if self.f.activo():
@@ -501,9 +589,13 @@ class ModernGUI:
             return
 
         # Validar PPSSPP
-        hwnd, _, _ = buscar_ppsspp_info()
-        if not hwnd and not self.dry_run:
-            self._agregar_log("ERROR: PPSSPP no detectado. Ábrelo antes de empezar.")
+        try:
+            hwnd, _, _ = buscar_ppsspp_info()
+            if not hwnd and not self.dry_run:
+                self._agregar_log("ERROR: PPSSPP no detectado. Ábrelo antes de empezar.")
+                return
+        except Exception as exc:
+            self._agregar_log(f"ERROR al verificar PPSSPP: {exc}")
             return
 
         cmds = [c.get() for c in self.combos if c.get() in COMANDOS]
@@ -516,9 +608,14 @@ class ModernGUI:
             self._agregar_log(f"ERROR: {e}")
             return
 
-        self.f.bpm = sanear_bpm(self.ent_bpm.obtener())
-        self.f.velocidad = sanear_velocidad(self.ent_vel.obtener())
-        self.f.fase_ms = sanear_fase(self.ent_fase.obtener())
+        try:
+            self.f.bpm = sanear_bpm(self.ent_bpm.obtener())
+            self.f.velocidad = sanear_velocidad(self.ent_vel.obtener())
+            self.f.fase_ms = sanear_fase(self.ent_fase.obtener())
+        except Exception as exc:
+            self._agregar_log(f"ERROR al leer ajustes: {exc}")
+            return
+
         self.f.usar_audio = self.var_audio.get()
         self.f.ia_activa = self.var_ia.get()
         self.f.detectar_habilidad = self.var_habilidad.get()
@@ -530,22 +627,24 @@ class ModernGUI:
         try:
             self.f.iniciar()
             self._agregar_log("Auto-farm iniciado.")
-        except Exception as e:
+        except Exception as exc:
             self.btn_empezar.config(state="normal")
             self.lbl_estado_cab.config(text="● Detenido", fg=TEXT_MUTED)
-            self._agregar_log(f"ERROR: {e}")
+            self._agregar_log(f"ERROR: {exc}")
 
     def _detener(self):
         if not self.f.activo():
             return
-        self.f.detener()
+        try:
+            self.f.detener()
+        except Exception:
+            pass
         self.btn_empezar.config(state="normal")
         self.lbl_estado_cab.config(text="● Detenido", fg=TEXT_MUTED)
         self._agregar_log("Auto-farm detenido.")
 
     def _probar(self):
-        self._agregar_log("Prueba de tambores (modo consola)...")
-        # Ejecutar prueba en hilo separado para no bloquear UI
+        self._agregar_log("Prueba de tambores...")
         def _tarea():
             try:
                 self.f.probar()
@@ -558,13 +657,16 @@ class ModernGUI:
         self._agregar_log(f"Perfil seleccionado: {self.var_perfil_nombre.get()}")
 
     def _actualizar_resumen_perfil(self):
-        nombre = self.var_perfil_nombre.get()
-        perfil = self.perfiles_estado.get(nombre, {})
-        resumen = perfil.get("nombre", nombre)
-        familia = perfil.get("familia", "")
-        self.lbl_perfil_resumen.config(
-            text=f"{resumen} ({familia})" if familia else resumen
-        )
+        try:
+            nombre = self.var_perfil_nombre.get()
+            perfil = self.perfiles_estado.get(nombre, {})
+            resumen = perfil.get("nombre", nombre)
+            familia = perfil.get("familia", "")
+            self.lbl_perfil_resumen.config(
+                text=f"{resumen} ({familia})" if familia else resumen
+            )
+        except Exception:
+            pass
 
     def _aplicar_perfil(self):
         self._agregar_log(f"Perfil '{self.var_perfil_nombre.get()}' aplicado.")
@@ -573,8 +675,11 @@ class ModernGUI:
         self._agregar_log("Perfil guardado.")
 
     def _toggle_auto_perfil(self):
-        estado = "activado" if self.var_auto_perfil.get() else "desactivado"
-        self._agregar_log(f"Auto-detección de perfil {estado}.")
+        try:
+            estado = "activado" if self.var_auto_perfil.get() else "desactivado"
+            self._agregar_log(f"Auto-detección de perfil {estado}.")
+        except Exception:
+            pass
 
     def ejecutar(self):
         """Inicia el bucle principal de Tkinter."""
