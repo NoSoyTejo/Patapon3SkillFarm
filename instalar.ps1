@@ -272,6 +272,13 @@ New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
 $archivosCopia = @(
     "autofarm_patapon.py",
     "AutoFarm_Patapon.pyw",
+    "constants.py",
+    "windows_api.py",
+    "updates.py",
+    "logging_utils.py",
+    "app_theme.py",
+    "modern_gui.py",
+    "launch_modern.pyw",
     "patapon_icon.ico",
     "LEEME.txt",
     "requirements.txt"
