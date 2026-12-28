@@ -75,7 +75,8 @@ pip install -r App_Windows\requirements.txt
 cd App_Windows
 crear_exe.bat
 ```
-- Para ejecutar directamente sin consola: abre **`App_Windows/AutoFarm_Patapon.pyw`**.
+- Para ejecutar directamente sin consola: abre **`App_Windows/AutoFarm_Patapon.pyw`** (interfaz clásica).
+- **Interfaz moderna:** abre **`App_Windows/launch_modern.pyw`** para la interfaz profesional con diseño refinado, tarjetas modernas y componentes visuales mejorados.
 - Para usar desde terminal: `python App_Windows/autofarm_patapon.py --help`.
 - Para generar el instalador clásico manualmente: abre **`App_Windows/Instalador_Patapon.iss`** con **Inno Setup 6**.
 

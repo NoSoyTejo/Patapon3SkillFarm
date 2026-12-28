@@ -48,6 +48,7 @@ pnpm-lock.yaml
 
 # Configuración local de Claude (per-usuario, no del proyecto)
 .claude/
+CLAUDE.md
 
 # Caché de pytest
 .pytest_cache/
