@@ -39,3 +39,18 @@ error_autofarm.txt
 .idea/
 .DS_Store
 Thumbs.db
+
+# Archivos de lock innecesarios (no son de este proyecto Python)
+bun.lock
+package-lock.json
+yarn.lock
+pnpm-lock.yaml
+
+# Configuración local de Claude (per-usuario, no del proyecto)
+.claude/
+
+# Caché de pytest
+.pytest_cache/
+
+# Archivos de log generados en runtime (ya cubierto por *.log, pero explícito)
+autofarm.log
