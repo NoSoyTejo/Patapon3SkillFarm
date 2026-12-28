@@ -40,58 +40,43 @@ from xml.sax.saxutils import escape as _xml_escape
 
 try:
     # Ejecutado como paquete (import autofarm_patapon)
-    from .constants import (
-    VERSION, GITHUB_REPO_DEFAULT, BOTONES, TECLAS, COMANDOS, WIN, obtener_version,
-)
-    from .windows_api import (
+    from .app_core import (
+        VERSION, GITHUB_REPO_DEFAULT, BOTONES, TECLAS, COMANDOS, WIN, obtener_version,
         base_dir, ruta_icono_patapon, habilitar_dpi_windows,
         user32, kernel32, gdi32, shell32,
         _RECT, _BITMAPINFOHEADER, _GUID, _NOTIFYICONDATAW, _FLASHWINFO,
         _POINT, _MSG, _WNDPROC, _WNDCLASSEXW, _MEMORY_BASIC_INFORMATION,
-    )
-    from .updates import (
         parsear_version, es_version_mas_nueva, resolver_repo_github,
         _url_actualizacion_segura, seleccionar_assets_release,
         buscar_actualizacion_github, planificar_estrategia_actualizacion,
         descargar_archivo_actualizacion, _validar_cabecera_pe_exe,
         _ps_quote, _lanzar_script_reemplazo_windows, _extraer_zip_actualizacion,
         ejecutar_auto_actualizacion, iniciar_comprobacion_actualizaciones,
+        info, warning, error, critical, set_output, LogRedirector, exception,
     )
-    from .logging_utils import info, warning, error, critical, set_output, LogRedirector, exception
 except ImportError:
     # Ejecutado directamente: python autofarm_patapon.py
     import os as _os, sys as _sys
     _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
-    _modulos_faltantes = []
-    for _m in ("constants", "windows_api", "updates", "logging_utils"):
-        try:
-            __import__(_m)
-        except ImportError:
-            _modulos_faltantes.append(_m + ".py")
-    if _modulos_faltantes:
-        _lista = "\n  - ".join(_modulos_faltantes)
+    if not os.path.isfile(os.path.join(os.path.dirname(os.path.abspath(__file__)), "app_core.py")):
         raise ImportError(
-            f"Faltan los siguientes archivos obligatorios junto a autofarm_patapon.py:\n  - {_lista}\n"
+            "Falta el archivo obligatorio app_core.py junto a autofarm_patapon.py.\n"
             "Copia todos los archivos de la carpeta App_Windows/ al mismo directorio."
         )
-    from constants import (
+    from app_core import (
         VERSION, GITHUB_REPO_DEFAULT, BOTONES, TECLAS, COMANDOS, WIN, obtener_version,
-    )
-    from windows_api import (
         base_dir, ruta_icono_patapon, habilitar_dpi_windows,
         user32, kernel32, gdi32, shell32,
         _RECT, _BITMAPINFOHEADER, _GUID, _NOTIFYICONDATAW, _FLASHWINFO,
         _POINT, _MSG, _WNDPROC, _WNDCLASSEXW, _MEMORY_BASIC_INFORMATION,
-    )
-    from updates import (
         parsear_version, es_version_mas_nueva, resolver_repo_github,
         _url_actualizacion_segura, seleccionar_assets_release,
         buscar_actualizacion_github, planificar_estrategia_actualizacion,
         descargar_archivo_actualizacion, _validar_cabecera_pe_exe,
         _ps_quote, _lanzar_script_reemplazo_windows, _extraer_zip_actualizacion,
         ejecutar_auto_actualizacion, iniciar_comprobacion_actualizaciones,
+        info, warning, error, critical, set_output, LogRedirector, exception,
     )
-    from logging_utils import info, warning, error, critical, set_output, LogRedirector, exception
 
 # --- Inicialización de logging estructurado --------------------------------
 VERSION_REAL = obtener_version()

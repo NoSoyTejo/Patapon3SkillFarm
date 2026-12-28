@@ -10,8 +10,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "App_Windows"))
 
 import pytest
 
-from constants import VERSION, GITHUB_REPO_DEFAULT, BOTONES, TECLAS, COMANDOS, WIN
-from updates import parsear_version, es_version_mas_nueva, resolver_repo_github
+from app_core import VERSION, GITHUB_REPO_DEFAULT, BOTONES, TECLAS, COMANDOS, WIN
+from app_core import parsear_version, es_version_mas_nueva, resolver_repo_github
 
 # Importar funciones de autofarm_patapon (maneja import relativo o directo)
 try:

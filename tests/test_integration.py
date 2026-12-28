@@ -13,7 +13,7 @@ import pytest
 # Asegurar que App_Windows está en el path
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "App_Windows"))
 
-from constants import VERSION_FALLBACK, GITHUB_REPO_DEFAULT, BOTONES, TECLAS, COMANDOS, obtener_version
+from app_core import VERSION_FALLBACK, GITHUB_REPO_DEFAULT, BOTONES, TECLAS, COMANDOS, obtener_version
 
 
 # ---------------------------------------------------------------------------
@@ -109,7 +109,7 @@ class TestConfigPorDefecto:
 # ---------------------------------------------------------------------------
 class TestLoggingUtilsImport:
     def test_import_logging_utils(self):
-        from logging_utils import info, warning, error, critical, set_output
+        from app_core import info, warning, error, critical, set_output
         assert callable(info)
         assert callable(warning)
         assert callable(error)
@@ -117,10 +117,10 @@ class TestLoggingUtilsImport:
         assert callable(set_output)
 
     def test_set_output_cambia_nivel(self):
-        import logging_utils
-        logging_utils.set_output(min_level="WARNING")
-        assert logging_utils._min_level == "WARNING"
-        logging_utils.set_output(min_level="INFO")  # restaurar
+        import app_core
+        app_core.set_output(min_level="WARNING")
+        assert app_core._min_level == "WARNING"
+        app_core.set_output(min_level="INFO")  # restaurar
 
 
 # ---------------------------------------------------------------------------
@@ -128,7 +128,7 @@ class TestLoggingUtilsImport:
 # ---------------------------------------------------------------------------
 class TestUpdatesPuras:
     def test_resolver_repo_github_env(self):
-        from updates import resolver_repo_github
+        from app_core import resolver_repo_github
         os.environ["AUTOFARM_GITHUB_REPO"] = "Owner/Repo"
         try:
             assert resolver_repo_github() == "Owner/Repo"
@@ -136,7 +136,7 @@ class TestUpdatesPuras:
             del os.environ["AUTOFARM_GITHUB_REPO"]
 
     def test_resolver_repo_github_retorna_str(self):
-        from updates import resolver_repo_github
+        from app_core import resolver_repo_github
         resultado = resolver_repo_github()
         assert isinstance(resultado, str)
         assert len(resultado) > 0

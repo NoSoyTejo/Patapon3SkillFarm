@@ -29,7 +29,7 @@ except ImportError as exc:
         "Error de importación",
         f"No se pudo importar autofarm_patapon.py:\n{exc}\n\n"
         "Asegúrate de que todos los archivos estén en la misma carpeta:\n"
-        "  autofarm_patapon.py\n  constants.py\n  windows_api.py\n  updates.py\n  logging_utils.py"
+        "  autofarm_patapon.py\n  app_core.py\n  app_theme.py\n  modern_gui.py\n  launch_modern.pyw"
     )
     sys.exit(1)
 
