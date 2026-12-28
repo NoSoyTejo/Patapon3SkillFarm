@@ -264,14 +264,14 @@ class ModernGUI:
         for i in range(3):
             self.slots_frame.grid_columnconfigure(1, weight=1)
 
-        self._construir_slots_comando()
-
-        # Indicador de instrucción
+        # Indicador de instrucción (definir ANTES de dibujar secuencia)
         self.lbl_instruccion = tk.Label(
             tarj2.cuerpo, text="", bg=BG_SURFACE_LIGHT, fg=TEXT_SECONDARY,
             font=F_CUERPO_PEQ, anchor="w", justify="left", wraplength=340
         )
         self.lbl_instruccion.pack(fill="x", pady=(8, 0))
+
+        self._construir_slots_comando()
 
     def _construir_slots_comando(self):
         # Limpiar
